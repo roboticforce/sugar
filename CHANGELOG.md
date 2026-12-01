@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.11.4] - 2026-12-01
+
+### Added
+
+- **Official MCP Registry manifests**: `.mcp/server-tasks.json` (`io.github.roboticforce/sugar-tasks`) and `.mcp/server-memory.json` (`io.github.roboticforce/sugar-memory`) declare the PyPI `sugarai` package with stdio transport and `mcp tasks` / `mcp memory` arguments for registry and GitHub Copilot app discovery. Both validate against the official `2025-12-11` server schema.
+- **MCP Registry publishing assets**: manual `publish-mcp.yml` workflow using the pinned/verified official `mcp-publisher`, GitHub OIDC authentication, a dry-run default and no stored credentials; `scripts/publish_mcp_registry.sh` validates/publishes from an authenticated local session.
+- **PyPI ownership verification**: README now carries the hidden `mcp-name` tokens for both new server names, and `docs/mcp-registry.md` documents the package-release prerequisite, ownership model, validation/publishing, registry verification API, re-publish process and Copilot app install. (#199)
+
+### Changed
+
+- README/docs index link the MCP Registry guidance, and `[tool.mcp] mcpName` now points at the primary Tasks server while the Memory manifest declares its own name. (#199)
+
+### Fixed
+
+- MCP Registry ownership/manifest tests no longer assume POSIX executable bits on Windows checkouts, keeping the release test matrix green. (#199)
+
 ## [3.11.3] - 2026-11-25
 
 ### Added
