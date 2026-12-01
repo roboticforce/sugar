@@ -19,8 +19,9 @@ see [Publication status](#41-publication-status) below.
 
 Both manifests use the official schema
 `https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json`,
-version `3.11.4` (published), PyPI `registryType: "pypi"`, identifier
-`sugarai`, stdio transport, and package arguments `[mcp, tasks]` / `[mcp, memory]`.
+version `3.11.4` (published; update both manifests on each release), PyPI
+`registryType: "pypi"`, identifier `sugarai`, stdio transport, and package
+arguments `[mcp, tasks]` / `[mcp, memory]`.
 
 The same PyPI distribution (`sugarai`) provides both console commands; the
 registry stores two independent metadata records.
@@ -31,10 +32,9 @@ The registry only stores metadata. Before publishing, the package version in
 each manifest must already exist on PyPI, and its **README description** must
 contain the matching ownership token.
 
-1. On a release PR, keep `pyproject.toml` version (currently
-   `3.11.4.dev0` on `develop`) and the manifests aligned for the release:
-   - release version: `3.11.4`
-   - `.mcp/server-tasks.json.version` and `.mcp/server-memory.json.version`: `3.11.4`
+1. On a release PR, align the package and registry metadata for the release:
+   - `pyproject.toml`: `X.Y.Z.devN` → `X.Y.Z`
+   - `.mcp/server-tasks.json.version` and `.mcp/server-memory.json.version`: `X.Y.Z`
 2. The README contains hidden PyPI ownership tokens on their own lines:
 
    ```markdown
