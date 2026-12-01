@@ -30,11 +30,17 @@ def _load(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _next_release_version() -> str:
+def _release_base_version() -> str:
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     version = str(project["project"]["version"])
-    # develop uses e.g. 3.11.4.dev0; the release/manifests use 3.11.4.
+    # develop uses e.g. 3.11.5.dev0; the release/manifests use 3.11.4 until the
+    # next release PR bumps them.
     return version.split(".dev", 1)[0]
+
+
+def _version_tuple(value: str) -> tuple[int, ...]:
+    assert SEMVER_RE.fullmatch(value), value
+    return tuple(int(part) for part in value.split("."))
 
 
 def _validate_manifest(
@@ -50,9 +56,11 @@ def _validate_manifest(
         "url": "https://github.com/roboticforce/sugar",
         "source": "github",
     }
-    release = _next_release_version()
-    assert manifest["version"] == release
+    release = _release_base_version()
     assert SEMVER_RE.fullmatch(manifest["version"])
+    # Manifests may still point at the last released version on develop between
+    # releases, but must never advertise a version ahead of the release base.
+    assert _version_tuple(manifest["version"]) <= _version_tuple(release)
     assert manifest.get("websiteUrl", "").startswith("https://")
 
     packages = manifest["packages"]
@@ -60,7 +68,7 @@ def _validate_manifest(
     package = packages[0]
     assert package["registryType"] == "pypi"
     assert package["identifier"] == "sugarai"
-    assert package["version"] == release
+    assert package["version"] == manifest["version"]
     assert package["transport"] == {"type": "stdio"}
     arguments = package["packageArguments"]
     assert isinstance(arguments, list)
@@ -178,7 +186,11 @@ class TestPublishingAssets:
         for marker in ("ghp_", "PYPI_TOKEN", "pypi-", "password="):
             assert marker not in script
 
-    def test_no_release_or_tag_changes_are_made(self):
-        # This task prepares publication only: publishing remains manual and no
-        # version tag/release file is changed by the registry assets.
-        assert _next_release_version() == "3.11.4"
+    def test_manifest_versions_are_not_ahead_of_the_project(self):
+        # Registry manifests track released versions and must never advertise a
+        # version ahead of the current release base on develop.
+        project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        current = str(project["project"]["version"]).split(".dev", 1)[0]
+        for path in (TASKS, MEMORY):
+            manifest_version = _load(path)["version"]
+            assert _version_tuple(manifest_version) <= _version_tuple(current)
