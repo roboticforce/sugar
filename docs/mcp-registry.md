@@ -6,8 +6,9 @@ Sugar publishes two MCP servers to the official
 registry) can discover and install them by name.
 
 This page covers the manifests, PyPI ownership verification, validation,
-manual/OIDC publishing, and the Copilot-app install path. Publishing is a
-**manual release action**; this repository only prepares it.
+manual/OIDC publishing, the Copilot-app install path, and the verified
+`3.11.4` publication status. Publishing remains a **manual release action**;
+see [Publication status](#41-publication-status) below.
 
 ## Registry names and manifests
 
@@ -18,7 +19,7 @@ manual/OIDC publishing, and the Copilot-app install path. Publishing is a
 
 Both manifests use the official schema
 `https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json`,
-version `3.11.4` for the next release, PyPI `registryType: "pypi"`, identifier
+version `3.11.4` (published), PyPI `registryType: "pypi"`, identifier
 `sugarai`, stdio transport, and package arguments `[mcp, tasks]` / `[mcp, memory]`.
 
 The same PyPI distribution (`sugarai`) provides both console commands; the
@@ -148,6 +149,44 @@ validation/publish reports an ownership error, confirm the PyPI release contains
 the exact `mcp-name:` token and that the manifest name/version match the
 released package.
 
+## 4.1 Publication status
+
+**Published and verified: 2026-12-01.** Both registry records are active at
+version `3.11.4`:
+
+| Server | Version | Registry status | Published (UTC) | Registry API |
+|---|---|---|---|---|
+| `io.github.roboticforce/sugar-tasks` | `3.11.4` | `active`, `isLatest: true` | `2026-12-01T19:49:11Z` | <https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.roboticforce/sugar-tasks> |
+| `io.github.roboticforce/sugar-memory` | `3.11.4` | `active`, `isLatest: true` | `2026-12-01T19:49:12Z` | <https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.roboticforce/sugar-memory> |
+
+What was verified:
+
+1. `sugarai==3.11.4` is on PyPI (<https://pypi.org/project/sugarai/3.11.4/>)
+   with a wheel and sdist; the PyPI package description contains both hidden
+   ownership tokens:
+   `<!-- mcp-name: io.github.roboticforce/sugar-tasks -->` and
+   `<!-- mcp-name: io.github.roboticforce/sugar-memory -->`.
+2. Both manifests validated with official `mcp-publisher` v1.8.21.
+3. The manual GitHub Actions OIDC workflow completed successfully:
+   <https://github.com/roboticforce/sugar/actions/runs/46730605569>
+   (`servers=all`, `dry_run=false`), logging:
+   `✓ Server io.github.roboticforce/sugar-tasks version 3.11.4` and
+   `✓ Server io.github.roboticforce/sugar-memory version 3.11.4`.
+4. The v0.1 registry API returns one active `isLatest` record per search, with
+   the expected `sugarai==3.11.4` PyPI package, stdio transport and package
+   arguments.
+
+**GitHub MCP Registry / Copilot app visibility:** the official MCP Registry
+publication above is complete. GitHub's curated `github.com/mcp` surface is a
+separate listing/discovery surface; a search of `github.com/mcp` on
+2026-12-01 did **not** show Sugar. Availability in the Copilot app is not
+claimed here. GitHub's curated MCP Registry is manually curated/indexed rather
+than an automatic mirror of every official-registry server; if Sugar is not
+synced automatically, a separate GitHub nomination/curation step is required.
+Check `github.com/mcp` and the Copilot app before claiming a listing, and follow
+GitHub's current MCP Registry/partner process for any nomination. The official
+registry records are the authoritative publication evidence.
+
 ## 5. Update / re-publish
 
 For every new Sugar release that should appear in the registry:
@@ -204,5 +243,6 @@ third-party product; Sugar is not affiliated with or endorsed by GitHub.
 - PyPI ownership is proven by the README token, not a separate registry secret;
   anyone who can alter the released package description can satisfy it. Protect
   the PyPI account and release workflow.
-- This page prepares publication. It does not itself publish, tag a release, or
-  claim that the servers are already listed in the registry or Copilot app.
+- This page records the verified official-registry publication. It does not
+  make future publishes automatic, and it does not claim a GitHub-curated
+  `github.com/mcp` or Copilot-app listing until that is independently visible.
