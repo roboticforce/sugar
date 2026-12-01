@@ -1,0 +1,32 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.roboticforce/sugar-memory",
+  "title": "Sugar Memory",
+  "description": "Local-first shared memory for AI coding agents: search, store and recall project knowledge.",
+  "version": "3.11.4",
+  "websiteUrl": "https://sugar.roboticforce.io/",
+  "repository": {
+    "url": "https://github.com/roboticforce/sugar",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "sugarai",
+      "version": "3.11.4",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        },
+        {
+          "type": "positional",
+          "value": "memory"
+        }
+      ]
+    }
+  ]
+}

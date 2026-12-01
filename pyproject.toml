@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sugarai"
-version = "3.11.3"
+version = "3.11.4"
 description = "The coordination and evidence layer for AI agent fleets: a local-first task board with atomic claims, live Mission Control, cost attribution, audit exports and shared memory for Claude Code, Codex and any MCP harness."
 
 readme = "README.md"
@@ -177,8 +177,10 @@ markers = [
     "benchmark: Throughput benchmarks (skip in CI, run with: pytest -m benchmark)"
 ]
 
-# MCP Registry identification
-# The mcpName must match the name in server.json for registry publishing
+# MCP Registry identification for the manifests in .mcp/.
+# Each manifest's name is verified against a matching mcp-name token in the
+# published PyPI README. This tooling name points at the primary Tasks server;
+# server-memory.json declares its own name.
 # See: https://github.com/modelcontextprotocol/registry
 [tool.mcp]
-mcpName = "io.github.cdnsteve/sugar"
+mcpName = "io.github.roboticforce/sugar-tasks"

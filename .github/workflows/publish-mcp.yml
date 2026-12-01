@@ -1,0 +1,99 @@
+name: Publish MCP Registry servers
+
+# Manual only: publish the Sugar Tasks/Memory server manifests to the official
+# MCP Registry. Do not run this from a release tag or PR. The PyPI package for
+# the exact manifest version must already be released (see docs/mcp-registry.md).
+on:
+  workflow_dispatch:
+    inputs:
+      servers:
+        description: Which registry manifest to validate/publish
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - tasks
+          - memory
+      dry_run:
+        description: Validate only (do not publish)
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+  id-token: write  # GitHub OIDC authentication to the MCP Registry
+
+env:
+  MCP_PUBLISHER_VERSION: v1.8.21
+
+jobs:
+  publish:
+    name: Validate and publish MCP manifests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+          arch="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
+          archive="mcp-publisher_${os}_${arch}.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar xzf "$archive" mcp-publisher
+          rm -f "$archive" "$archive.sigstore.json"
+          chmod +x ./mcp-publisher
+
+      - name: Select manifests
+        id: select
+        env:
+          SERVERS: ${{ inputs.servers }}
+        run: |
+          set -euo pipefail
+          case "$SERVERS" in
+            tasks) echo 'files=.mcp/server-tasks.json' >> "$GITHUB_OUTPUT" ;;
+            memory) echo 'files=.mcp/server-memory.json' >> "$GITHUB_OUTPUT" ;;
+            all) echo 'files=.mcp/server-tasks.json .mcp/server-memory.json' >> "$GITHUB_OUTPUT" ;;
+            *) echo "unknown servers input: $SERVERS" >&2; exit 2 ;;
+          esac
+
+      - name: Validate manifests
+        run: |
+          set -euo pipefail
+          for manifest in ${{ steps.select.outputs.files }}; do
+            echo "Validating $manifest"
+            ./mcp-publisher validate "$manifest"
+          done
+
+      - name: Authenticate with GitHub OIDC
+        if: ${{ inputs.dry_run == false }}
+        run: ./mcp-publisher login github-oidc
+
+      - name: Publish manifests
+        if: ${{ inputs.dry_run == false }}
+        run: |
+          set -euo pipefail
+          for manifest in ${{ steps.select.outputs.files }}; do
+            echo "Publishing $manifest"
+            cp "$manifest" server.json
+            ./mcp-publisher publish
+          done
+          rm -f server.json
+
+      - name: Dry-run summary
+        if: ${{ inputs.dry_run == true }}
+        run: |
+          echo "Dry run only: manifests validated, nothing published."
