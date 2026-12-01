@@ -10,6 +10,8 @@ Atomic claims, live agent activity, cost attribution and tamper-evident history.
 [**▶ Try the live web demo**](https://roboticforce.io/sugar/demo) — simulated data, no install.
 
 <!-- mcp-name: io.github.cdnsteve/sugar -->
+<!-- mcp-name: io.github.roboticforce/sugar-tasks -->
+<!-- mcp-name: io.github.roboticforce/sugar-memory -->
 
 [![PyPI](https://img.shields.io/pypi/v/sugarai?style=flat-square&label=pypi)](https://pypi.org/project/sugarai/)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square)](pyproject.toml)
