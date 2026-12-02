@@ -51,8 +51,10 @@ enum SidebarItem: Hashable {
     case live
     case activity
     case trends
+    case traces
     case coverage
     case evidence
+    case audit
 }
 
 /// Top-level middle-pane views. Persisted with `@AppStorage` in ContentView so
@@ -62,8 +64,10 @@ enum AppSection: String, CaseIterable, Identifiable {
     case live
     case activity
     case trends
+    case traces
     case coverage
     case evidence
+    case audit
 
     var id: String { rawValue }
 
@@ -74,8 +78,10 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .live: return "Live"
         case .activity: return "Activity"
         case .trends: return "Trends"
+        case .traces: return "Traces"
         case .coverage: return "Coverage"
         case .evidence: return "Evidence"
+        case .audit: return "Audit"
         }
     }
 }
@@ -181,6 +187,41 @@ final class AppModel {
     private(set) var evidenceFetchedAt: Date?
     private var evidenceGeneration = 0
 
+    // Traces (`GET /api/traces`, `/api/traces/{id}`) — derived from the event
+    // spine; a missing/failed endpoint degrades to an explicit unavailable state.
+    private(set) var traces: [TraceSummary] = []
+    private(set) var tracesLoading = false
+    private(set) var tracesError: String?
+    private(set) var tracesUnavailable = false
+    private(set) var tracesFetchedAt: Date?
+    private var tracesGeneration = 0
+    private(set) var traceDetail: TraceDetail?
+    private(set) var traceDetailLoading = false
+    private(set) var traceDetailError: String?
+    private(set) var traceDetailUnavailable = false
+    private var traceDetailGeneration = 0
+    var selectedTraceID: String?
+
+    // Audit / observed AIBOM (`GET /api/aibom`).
+    private(set) var aibom: AibomReport?
+    private(set) var aibomLoading = false
+    private(set) var aibomError: String?
+    private(set) var aibomUnavailable = false
+    private(set) var aibomFetchedAt: Date?
+    private var aibomGeneration = 0
+
+    // Remote auth. The token lives only in memory after being loaded from the
+    // injected TokenStore; it is never put in UserDefaults, diagnostics, logs,
+    // the activity spine or a UI string.
+    private let tokenStore: TokenStore
+    private var token: String?
+    private(set) var hasRemoteToken = false
+    private(set) var tokenPersistenceWarning: String?
+    /// True when the server answered 401/403; the UI shows an explicit auth
+    /// state instead of a generic connection error.
+    private(set) var isUnauthorized = false
+    private(set) var authorizationMessage: String?
+
     // Connection state.
     private(set) var connection: ConnectionState = .idle
     private(set) var hasEverConnected = false
@@ -205,6 +246,10 @@ final class AppModel {
     var showsCoverage = false
     /// True while the sidebar's Evidence row is selected.
     var showsEvidence = false
+    /// True while the sidebar's Traces row is selected.
+    var showsTraces = false
+    /// True while the sidebar's Audit row is selected.
+    var showsAudit = false
 
     // Configuration.
     private(set) var serverURLString: String
@@ -219,13 +264,25 @@ final class AppModel {
     /// stream's first event arrives (both want the same REST snapshot).
     private var activityLoadInFlight = false
 
-    init(defaults: UserDefaults = .standard) {
+    init(
+        defaults: UserDefaults = .standard,
+        tokenStore: TokenStore = KeychainTokenStore()
+    ) {
         self.defaults = defaults
+        self.tokenStore = tokenStore
         let saved = defaults.string(forKey: Self.serverURLDefaultsKey)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let initialURL = (saved?.isEmpty == false ? saved! : Self.defaultServerURL)
         self.serverURLString = initialURL
-        self.client = APIClient(baseURL: URL(string: initialURL) ?? URL(string: Self.defaultServerURL)!)
+        let storedToken = tokenStore.loadToken()?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let initialToken = (storedToken?.isEmpty == false) ? storedToken : nil
+        self.token = initialToken
+        self.hasRemoteToken = initialToken != nil
+        self.client = APIClient(
+            baseURL: URL(string: initialURL) ?? URL(string: Self.defaultServerURL)!,
+            token: initialToken
+        )
     }
 
     // MARK: - Derived state
@@ -331,8 +388,10 @@ final class AppModel {
 
     /// The currently selected top-level view (Tasks is the default).
     var activeSection: AppSection {
-        if showsCoverage { return .coverage }
+        if showsAudit { return .audit }
         if showsEvidence { return .evidence }
+        if showsTraces { return .traces }
+        if showsCoverage { return .coverage }
         if showsTrends { return .trends }
         if showsLive { return .live }
         if showsActivity { return .activity }
@@ -344,8 +403,10 @@ final class AppModel {
         showsLive = section == .live
         showsActivity = section == .activity
         showsTrends = section == .trends
+        showsTraces = section == .traces
         showsCoverage = section == .coverage
         showsEvidence = section == .evidence
+        showsAudit = section == .audit
     }
 
     /// Restore the view persisted by `@AppStorage` (unknown values → Tasks).
@@ -371,6 +432,16 @@ final class AppModel {
     /// Sidebar entry point: show the Mission Control coverage matrix.
     func showCoverage() {
         selectSection(.coverage)
+    }
+
+    /// Sidebar entry point: show the derived Traces explorer.
+    func showTraces() {
+        selectSection(.traces)
+    }
+
+    /// Sidebar entry point: show the Audit / observed AIBOM view.
+    func showAudit() {
+        selectSection(.audit)
     }
 
     /// Sidebar entry point: show the Mission Control evidence feed.
@@ -470,7 +541,7 @@ final class AppModel {
                 trendsError = nil
             } else {
                 trendsUnavailable = false
-                trendsError = friendlyMessage(error)
+                trendsError = recordError(error)
             }
         }
     }
@@ -532,7 +603,7 @@ final class AppModel {
                 coverageError = nil
             } else {
                 coverageUnavailable = false
-                coverageError = friendlyMessage(error)
+                coverageError = recordError(error)
             }
         }
     }
@@ -607,7 +678,7 @@ final class AppModel {
                 evidenceError = nil
             } else {
                 evidenceUnavailable = false
-                evidenceError = friendlyMessage(error)
+                evidenceError = recordError(error)
             }
         }
     }
@@ -620,6 +691,258 @@ final class AppModel {
             return false
         }
         return status == 404 || status == 405 || status == 503
+    }
+
+    /// True for HTTP 401/403 from a bearer-authenticated dashboard.
+    static func isAuthorizationError(_ error: Error) -> Bool {
+        guard let apiError = error as? APIClient.APIError,
+              case .server(let status, _, _) = apiError else {
+            return false
+        }
+        return status == 401 || status == 403
+    }
+
+    // MARK: - Remote token auth
+
+    /// Applies a bearer token for remote/team dashboards. Empty input clears it.
+    /// Returns false only for a token containing newlines/control characters.
+    /// The token is saved to the injected TokenStore (Keychain in the app) and
+    /// is never written to UserDefaults or any log/diagnostic string.
+    @discardableResult
+    func applyRemoteToken(_ raw: String, reconnect: Bool = true) -> Bool {
+        let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.isEmpty {
+            clearRemoteToken(reconnect: reconnect)
+            return true
+        }
+        guard !cleaned.contains(where: { $0.isNewline || $0.isControlCharacter }) else {
+            return false
+        }
+
+        token = cleaned
+        let persisted = tokenStore.saveToken(cleaned)
+        tokenPersistenceWarning = persisted
+            ? nil
+            : "The token is active for this session but could not be saved to Keychain."
+        hasRemoteToken = true
+        isUnauthorized = false
+        authorizationMessage = nil
+        lastError = nil
+        rebuildClient()
+
+        if reconnect {
+            connect(resetBackoff: true)
+            loadMetadata()
+        }
+        return true
+    }
+
+    func clearRemoteToken(reconnect: Bool = true) {
+        tokenStore.clearToken()
+        token = nil
+        hasRemoteToken = false
+        tokenPersistenceWarning = nil
+        isUnauthorized = false
+        authorizationMessage = nil
+        rebuildClient()
+        if reconnect {
+            connect(resetBackoff: true)
+            loadMetadata()
+        }
+    }
+
+    private func rebuildClient() {
+        guard let url = URL(string: serverURLString) else { return }
+        client = APIClient(baseURL: url, token: token)
+    }
+
+    /// Web Mission Control URL. Includes the token as the documented
+    /// `?token=` query parameter when one is configured; callers must warn that
+    /// browser history/proxies can see it (see the Audit pane limitation).
+    var webUIURL: URL? {
+        guard var components = URLComponents(
+            url: URL(string: serverURLString) ?? URL(string: Self.defaultServerURL)!,
+            resolvingAgainstBaseURL: false
+        ) else {
+            return nil
+        }
+        if let token, !token.isEmpty {
+            components.queryItems = [URLQueryItem(name: "token", value: token)]
+        }
+        return components.url
+    }
+
+    /// Central error hook: converts to a user-facing string and records the
+    /// explicit unauthorized state for 401/403. Never includes the token.
+    private func recordError(_ error: Error) -> String {
+        let message = friendlyMessage(error)
+        if Self.isAuthorizationError(error) {
+            isUnauthorized = true
+            authorizationMessage = message
+        }
+        return message
+    }
+
+    // MARK: - Traces (REST, only while visible)
+
+    /// Loads the trace list, then every 20 s while the pane stays visible.
+    func runTracesRefreshLoop() async {
+        guard showsTraces else { return }
+        while !_Concurrency.Task.isCancelled {
+            await loadTraces()
+            if _Concurrency.Task.isCancelled { return }
+            do {
+                try await _Concurrency.Task.sleep(for: .seconds(20))
+            } catch {
+                return
+            }
+        }
+    }
+
+    func refreshTraces() {
+        AsyncTask<Void, Never> { [weak self] in
+            guard let self else { return }
+            await self.loadTraces()
+        }
+    }
+
+    func loadTraces() async {
+        tracesGeneration += 1
+        let generation = tracesGeneration
+        let client = self.client
+        tracesLoading = true
+        defer {
+            if generation == tracesGeneration { tracesLoading = false }
+        }
+
+        do {
+            let response = try await client.traces(limit: 100)
+            guard generation == tracesGeneration,
+                  !_Concurrency.Task.isCancelled,
+                  self.client.baseURL == client.baseURL else { return }
+            traces = response.traces
+            tracesError = nil
+            tracesUnavailable = false
+            tracesFetchedAt = Date()
+            isUnauthorized = false
+            authorizationMessage = nil
+        } catch {
+            guard generation == tracesGeneration, !_Concurrency.Task.isCancelled else { return }
+            if Self.isUnavailableEndpointError(error) {
+                traces = []
+                tracesUnavailable = true
+                tracesError = nil
+            } else {
+                tracesUnavailable = false
+                tracesError = recordError(error)
+            }
+        }
+    }
+
+    /// Loads one trace's detail. Stale responses are discarded by generation.
+    func loadTraceDetail(id: String) async {
+        traceDetailGeneration += 1
+        let generation = traceDetailGeneration
+        let client = self.client
+        traceDetailLoading = true
+        defer {
+            if generation == traceDetailGeneration { traceDetailLoading = false }
+        }
+
+        do {
+            let detail = try await client.traceDetail(id: id)
+            guard generation == traceDetailGeneration,
+                  !_Concurrency.Task.isCancelled,
+                  self.client.baseURL == client.baseURL,
+                  selectedTraceID == id else { return }
+            traceDetail = detail
+            traceDetailError = nil
+            traceDetailUnavailable = false
+        } catch {
+            guard generation == traceDetailGeneration,
+                  !_Concurrency.Task.isCancelled,
+                  selectedTraceID == id else { return }
+            if Self.isUnavailableEndpointError(error) {
+                traceDetail = nil
+                traceDetailUnavailable = true
+                traceDetailError = nil
+            } else {
+                traceDetailUnavailable = false
+                traceDetailError = recordError(error)
+            }
+        }
+    }
+
+    func selectTrace(_ trace: TraceSummary) {
+        selectedTraceID = trace.id
+        traceDetail = nil
+        traceDetailError = nil
+        traceDetailUnavailable = false
+        AsyncTask<Void, Never> { [weak self] in
+            guard let self else { return }
+            await self.loadTraceDetail(id: trace.id)
+        }
+    }
+
+    func clearTraceSelection() {
+        selectedTraceID = nil
+        traceDetail = nil
+        traceDetailError = nil
+        traceDetailUnavailable = false
+        traceDetailGeneration += 1
+    }
+
+    // MARK: - Audit / observed AIBOM (REST, only while visible)
+
+    func runAuditRefreshLoop() async {
+        guard showsAudit else { return }
+        while !_Concurrency.Task.isCancelled {
+            await loadAibom()
+            if _Concurrency.Task.isCancelled { return }
+            do {
+                try await _Concurrency.Task.sleep(for: .seconds(30))
+            } catch {
+                return
+            }
+        }
+    }
+
+    func refreshAudit() {
+        AsyncTask<Void, Never> { [weak self] in
+            guard let self else { return }
+            await self.loadAibom()
+        }
+    }
+
+    func loadAibom() async {
+        aibomGeneration += 1
+        let generation = aibomGeneration
+        let client = self.client
+        aibomLoading = true
+        defer {
+            if generation == aibomGeneration { aibomLoading = false }
+        }
+
+        do {
+            let report = try await client.aibom()
+            guard generation == aibomGeneration,
+                  !_Concurrency.Task.isCancelled,
+                  self.client.baseURL == client.baseURL else { return }
+            aibom = report
+            aibomError = nil
+            aibomUnavailable = false
+            aibomFetchedAt = Date()
+        } catch {
+            guard generation == aibomGeneration, !_Concurrency.Task.isCancelled else { return }
+            if Self.isUnavailableEndpointError(error) {
+                aibom = nil
+                aibomUnavailable = true
+                aibomError = nil
+            } else {
+                aibomUnavailable = false
+                aibomError = recordError(error)
+            }
+        }
     }
 
     // MARK: - Lifecycle
@@ -663,7 +986,7 @@ final class AppModel {
         let changed = normalized != serverURLString
         serverURLString = normalized
         defaults.set(normalized, forKey: Self.serverURLDefaultsKey)
-        client = APIClient(baseURL: url)
+        client = APIClient(baseURL: url, token: token)
 
         if changed {
             resetSnapshot()
@@ -703,13 +1026,15 @@ final class AppModel {
             if !fetched.version.isEmpty {
                 serverVersion = fetched.version
             }
+            isUnauthorized = false
+            authorizationMessage = nil
             if connection == .connected {
                 lastError = nil
             }
         } catch {
             guard self.client.baseURL == client.baseURL else { return }
             if tasks.isEmpty {
-                lastError = friendlyMessage(error)
+                lastError = recordError(error)
             }
         }
     }
@@ -729,7 +1054,7 @@ final class AppModel {
             taskTypesError = nil
         } catch {
             guard self.client.baseURL == client.baseURL else { return }
-            taskTypesError = friendlyMessage(error)
+            taskTypesError = recordError(error)
         }
     }
 
@@ -883,7 +1208,7 @@ final class AppModel {
                 if _Concurrency.Task.isCancelled || generation != streamGeneration {
                     return
                 }
-                lastError = friendlyMessage(error)
+                lastError = recordError(error)
                 connection = hasEverConnected ? .reconnecting : .offline
             }
 
@@ -920,6 +1245,8 @@ final class AppModel {
                 hasEverConnected = true
                 connection = .connected
                 lastError = nil
+                isUnauthorized = false
+                authorizationMessage = nil
                 onFirstEvent()
                 loadMetadata()
             }
@@ -1086,6 +1413,26 @@ final class AppModel {
         evidenceUnavailable = false
         evidenceFetchedAt = nil
         evidenceGeneration += 1
+        traces = []
+        tracesLoading = false
+        tracesError = nil
+        tracesUnavailable = false
+        tracesFetchedAt = nil
+        tracesGeneration += 1
+        selectedTraceID = nil
+        traceDetail = nil
+        traceDetailLoading = false
+        traceDetailError = nil
+        traceDetailUnavailable = false
+        traceDetailGeneration += 1
+        aibom = nil
+        aibomLoading = false
+        aibomError = nil
+        aibomUnavailable = false
+        aibomFetchedAt = nil
+        aibomGeneration += 1
+        isUnauthorized = false
+        authorizationMessage = nil
         selection = nil
         hasEverConnected = false
         serverVersion = nil
@@ -1101,5 +1448,12 @@ final class AppModel {
             return "Cannot reach \(serverURLString): \(urlError.localizedDescription)"
         }
         return error.localizedDescription
+    }
+}
+
+private extension Character {
+    var isControlCharacter: Bool {
+        guard let scalar = unicodeScalars.first else { return false }
+        return scalar.value < 0x20 || scalar.value == 0x7F
     }
 }

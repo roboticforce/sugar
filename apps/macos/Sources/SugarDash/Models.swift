@@ -2034,3 +2034,526 @@ struct EvidenceQuery: Hashable, Sendable {
         return trimmed.isEmpty ? nil : trimmed
     }
 }
+
+// MARK: - Traces (`GET /api/traces`, `/api/traces/{id}`)
+
+/// One derived session trace summary. Fields are tolerant: older servers may
+/// omit newer additions (`parent_trace_id`, `child_trace_ids`, `subagent_count`).
+struct TraceSummary: Decodable, Identifiable, Hashable, Sendable {
+    var traceId: String
+    var harness: String?
+    /// Optional actor (agent/user) if a server includes it in the summary;
+    /// current Sugar summaries do not, so the UI falls back to harness.
+    var actor: String?
+    var project: String?
+    var cwd: String?
+    var title: String?
+    var startedAt: Date?
+    var endedAt: Date?
+    var durationMs: Int?
+    var events: Int
+    var turns: Int
+    var toolCalls: Int
+    var models: [String]
+    var tokensTotal: Int
+    var status: String
+    var parentTraceId: String?
+    var childTraceIds: [String]
+    var subagentCount: Int
+
+    var id: String { traceId }
+
+    var displayTitle: String {
+        let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? traceId : trimmed
+    }
+
+    var shortID: String {
+        let trimmed = traceId.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.count > 18 ? String(trimmed.prefix(18)) + "…" : trimmed
+    }
+
+    var statusLabel: String {
+        let normalized = status.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return normalized.isEmpty ? "unknown" : normalized
+    }
+
+    /// Prefer an explicit actor when a server supplies one; otherwise show the
+    /// harness as the agent identity (current summaries have no actor field).
+    var agentLabel: String? {
+        let explicit = actor?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !explicit.isEmpty { return explicit }
+        let harnessName = harness?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return harnessName.isEmpty ? nil : harnessName
+    }
+
+    var durationText: String {
+        guard let durationMs, durationMs > 0 else { return "—" }
+        return TaskFormat.duration(Double(durationMs) / 1000)
+    }
+
+    var tokensText: String {
+        TraceFormat.tokens(tokensTotal)
+    }
+
+    init(
+        traceId: String,
+        harness: String? = nil,
+        actor: String? = nil,
+        project: String? = nil,
+        cwd: String? = nil,
+        title: String? = nil,
+        startedAt: Date? = nil,
+        endedAt: Date? = nil,
+        durationMs: Int? = nil,
+        events: Int = 0,
+        turns: Int = 0,
+        toolCalls: Int = 0,
+        models: [String] = [],
+        tokensTotal: Int = 0,
+        status: String = "unknown",
+        parentTraceId: String? = nil,
+        childTraceIds: [String] = [],
+        subagentCount: Int = 0
+    ) {
+        self.traceId = traceId
+        self.harness = harness
+        self.actor = actor
+        self.project = project
+        self.cwd = cwd
+        self.title = title
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+        self.durationMs = durationMs
+        self.events = events
+        self.turns = turns
+        self.toolCalls = toolCalls
+        self.models = models
+        self.tokensTotal = tokensTotal
+        self.status = status
+        self.parentTraceId = parentTraceId
+        self.childTraceIds = childTraceIds
+        self.subagentCount = subagentCount
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case traceId
+        case harness
+        case actor
+        case project
+        case cwd
+        case title
+        case startedAt
+        case endedAt
+        case durationMs
+        case events
+        case turns
+        case toolCalls
+        case models
+        case tokensTotal
+        case status
+        case parentTraceId
+        case childTraceIds
+        case subagentCount
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        traceId = try container.decodeIfPresent(String.self, forKey: .traceId) ?? ""
+        harness = try container.decodeIfPresent(String.self, forKey: .harness)
+        actor = try container.decodeIfPresent(String.self, forKey: .actor)
+        project = try container.decodeIfPresent(String.self, forKey: .project)
+        cwd = try container.decodeIfPresent(String.self, forKey: .cwd)
+        title = try container.decodeIfPresent(String.self, forKey: .title)
+        startedAt = try container.decodeIfPresent(Date.self, forKey: .startedAt)
+        endedAt = try container.decodeIfPresent(Date.self, forKey: .endedAt)
+        durationMs = try container.decodeIfPresent(Int.self, forKey: .durationMs)
+        events = try container.decodeIfPresent(Int.self, forKey: .events) ?? 0
+        turns = try container.decodeIfPresent(Int.self, forKey: .turns) ?? 0
+        toolCalls = try container.decodeIfPresent(Int.self, forKey: .toolCalls) ?? 0
+        models = try container.decodeIfPresent([String].self, forKey: .models) ?? []
+        tokensTotal = try container.decodeIfPresent(Int.self, forKey: .tokensTotal) ?? 0
+        status = try container.decodeIfPresent(String.self, forKey: .status) ?? "unknown"
+        parentTraceId = try container.decodeIfPresent(String.self, forKey: .parentTraceId)
+        childTraceIds = try container.decodeIfPresent([String].self, forKey: .childTraceIds) ?? []
+        subagentCount = try container.decodeIfPresent(Int.self, forKey: .subagentCount) ?? 0
+    }
+}
+
+/// `GET /api/traces` envelope.
+struct TraceListResponse: Decodable, Sendable {
+    var traces: [TraceSummary]
+
+    init(traces: [TraceSummary] = []) {
+        self.traces = traces
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        traces = try container.decodeIfPresent([TraceSummary].self, forKey: .traces) ?? []
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case traces
+    }
+}
+
+/// One span in a derived trace. `input`, `output` and `attributes` are deliberately
+/// loosely typed: the server bounds/projects them, and the UI only previews a
+/// few fields rather than promising a stable schema for every harness.
+struct TraceSpan: Decodable, Identifiable, Hashable, Sendable {
+    var spanId: String
+    var parentSpanId: String?
+    var kind: String
+    var name: String
+    var actor: String?
+    var harness: String?
+    var model: String?
+    var status: String
+    var start: Date?
+    var end: Date?
+    var durationMs: Int?
+    var project: String?
+    var cwd: String?
+    var input: JSONValue
+    var output: JSONValue
+    var attributes: JSONValue
+
+    var id: String { spanId }
+
+    var statusLabel: String {
+        let normalized = status.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return normalized.isEmpty ? "unknown" : normalized
+    }
+
+    var durationText: String {
+        guard let durationMs, durationMs > 0 else { return "—" }
+        return TaskFormat.duration(Double(durationMs) / 1000)
+    }
+
+    /// Short attribute preview used by the timeline row: the first scalar
+    /// attribute/input value, never dumping nested prompt or payload blobs.
+    var summaryPreview: String {
+        if let attributesObject = attributes.objectValue {
+            for key in ["event_kind", "status", "tool_name", "model", "summary"] {
+                if let value = attributesObject[key]?.scalarText, !value.isEmpty {
+                    return value
+                }
+            }
+        }
+        if let inputObject = input.objectValue {
+            for key in ["command", "query", "path", "file", "description", "title"] {
+                if let value = inputObject[key]?.scalarText, !value.isEmpty {
+                    return value
+                }
+            }
+        }
+        return ""
+    }
+
+    init(
+        spanId: String,
+        parentSpanId: String? = nil,
+        kind: String,
+        name: String,
+        actor: String? = nil,
+        harness: String? = nil,
+        model: String? = nil,
+        status: String = "unknown",
+        start: Date? = nil,
+        end: Date? = nil,
+        durationMs: Int? = nil,
+        project: String? = nil,
+        cwd: String? = nil,
+        input: JSONValue = .null,
+        output: JSONValue = .null,
+        attributes: JSONValue = .null
+    ) {
+        self.spanId = spanId
+        self.parentSpanId = parentSpanId
+        self.kind = kind
+        self.name = name
+        self.actor = actor
+        self.harness = harness
+        self.model = model
+        self.status = status
+        self.start = start
+        self.end = end
+        self.durationMs = durationMs
+        self.project = project
+        self.cwd = cwd
+        self.input = input
+        self.output = output
+        self.attributes = attributes
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case spanId
+        case parentSpanId
+        case kind
+        case name
+        case actor
+        case harness
+        case model
+        case status
+        case start
+        case end
+        case durationMs
+        case project
+        case cwd
+        case input
+        case output
+        case attributes
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        spanId = try container.decodeIfPresent(String.self, forKey: .spanId) ?? ""
+        parentSpanId = try container.decodeIfPresent(String.self, forKey: .parentSpanId)
+        kind = try container.decodeIfPresent(String.self, forKey: .kind) ?? "event"
+        name = try container.decodeIfPresent(String.self, forKey: .name) ?? kind
+        actor = try container.decodeIfPresent(String.self, forKey: .actor)
+        harness = try container.decodeIfPresent(String.self, forKey: .harness)
+        model = try container.decodeIfPresent(String.self, forKey: .model)
+        status = try container.decodeIfPresent(String.self, forKey: .status) ?? "unknown"
+        start = try container.decodeIfPresent(Date.self, forKey: .start)
+        end = try container.decodeIfPresent(Date.self, forKey: .end)
+        durationMs = try container.decodeIfPresent(Int.self, forKey: .durationMs)
+        project = try container.decodeIfPresent(String.self, forKey: .project)
+        cwd = try container.decodeIfPresent(String.self, forKey: .cwd)
+        input = try container.decodeIfPresent(JSONValue.self, forKey: .input) ?? .null
+        output = try container.decodeIfPresent(JSONValue.self, forKey: .output) ?? .null
+        attributes = try container.decodeIfPresent(JSONValue.self, forKey: .attributes) ?? .null
+    }
+}
+
+/// `GET /api/traces/{id}` envelope.
+struct TraceDetail: Decodable, Sendable {
+    var trace: TraceSummary
+    var spans: [TraceSpan]
+
+    init(trace: TraceSummary, spans: [TraceSpan] = []) {
+        self.trace = trace
+        self.spans = spans
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        trace = try container.decode(TraceSummary.self, forKey: .trace)
+        spans = try container.decodeIfPresent([TraceSpan].self, forKey: .spans) ?? []
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case trace
+        case spans
+    }
+}
+
+/// Pure trace presentation helpers (tested without a UI).
+enum TraceFormat {
+    static func tokens(_ value: Int) -> String {
+        if value <= 0 { return "0" }
+        if value >= 1_000_000 {
+            return String(format: "%.1fM", Double(value) / 1_000_000)
+        }
+        if value >= 1_000 {
+            return String(format: "%.1fk", Double(value) / 1_000)
+        }
+        return String(value)
+    }
+
+    /// Flatten a bounded JSON object into a short one-line preview. Arrays of
+    /// scalars are joined; nested objects are summarized by key count.
+    static func preview(_ value: JSONValue, maxLength: Int = 180) -> String {
+        let text: String
+        if let scalar = value.scalarText {
+            text = scalar
+        } else if let object = value.objectValue {
+            let parts = object.keys.sorted().prefix(6).compactMap { key -> String? in
+                guard let value = object[key]?.scalarText, !value.isEmpty else { return nil }
+                return "\(key)=\(value)"
+            }
+            text = parts.joined(separator: " · ")
+        } else if let array = value.arrayValue {
+            text = array.compactMap(\.scalarText).prefix(10).joined(separator: ", ")
+        } else {
+            text = ""
+        }
+        return text.count > maxLength ? String(text.prefix(maxLength)) + "…" : text
+    }
+}
+
+// MARK: - Audit / observed AIBOM (`GET /api/aibom`)
+
+struct AibomScope: Decodable, Hashable, Sendable {
+    var project: String?
+    var since: String?
+
+    init(project: String? = nil, since: String? = nil) {
+        self.project = project
+        self.since = since
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        project = try container.decodeIfPresent(String.self, forKey: .project)
+        since = try container.decodeIfPresent(String.self, forKey: .since)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case project
+        case since
+    }
+}
+
+struct AibomComponent: Decodable, Identifiable, Hashable, Sendable {
+    var type: String
+    var name: String
+    var events: Int
+    var projects: [String]
+    var firstSeen: String?
+    var lastSeen: String?
+
+    var id: String { "\(type)|\(name)" }
+
+    init(
+        type: String,
+        name: String,
+        events: Int = 0,
+        projects: [String] = [],
+        firstSeen: String? = nil,
+        lastSeen: String? = nil
+    ) {
+        self.type = type
+        self.name = name
+        self.events = events
+        self.projects = projects
+        self.firstSeen = firstSeen
+        self.lastSeen = lastSeen
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case type
+        case name
+        case events
+        case projects
+        case firstSeen
+        case lastSeen
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        type = try container.decodeIfPresent(String.self, forKey: .type) ?? "component"
+        name = try container.decodeIfPresent(String.self, forKey: .name) ?? "unknown"
+        events = try container.decodeIfPresent(Int.self, forKey: .events) ?? 0
+        projects = try container.decodeIfPresent([String].self, forKey: .projects) ?? []
+        firstSeen = try container.decodeIfPresent(String.self, forKey: .firstSeen)
+        lastSeen = try container.decodeIfPresent(String.self, forKey: .lastSeen)
+    }
+}
+
+struct AibomCoverage: Decodable, Hashable, Sendable {
+    var byHarness: [String: Int]
+    var byFidelity: [String: Int]
+
+    init(byHarness: [String: Int] = [:], byFidelity: [String: Int] = [:]) {
+        self.byHarness = byHarness
+        self.byFidelity = byFidelity
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        byHarness = try container.decodeIfPresent([String: Int].self, forKey: .byHarness) ?? [:]
+        byFidelity = try container.decodeIfPresent([String: Int].self, forKey: .byFidelity) ?? [:]
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case byHarness
+        case byFidelity
+    }
+}
+
+/// `GET /api/aibom` response (`sugar.aibom.v0`). Observed runtime inventory only;
+/// the limitations array is required for the "not a complete AIBOM" caveat.
+struct AibomReport: Decodable, Sendable {
+    var schema: String
+    var generatedAt: Date?
+    var scope: AibomScope
+    var components: [AibomComponent]
+    var coverage: AibomCoverage
+    var limitations: [String]
+    var eventsScanned: Int
+    var componentLimit: Int
+    var truncated: Bool
+
+    var isEmpty: Bool { components.isEmpty }
+
+    /// Count by component type, e.g. model/harness/tool/mcp_server/artifact.
+    var countsByType: [(type: String, count: Int)] {
+        let counts = Dictionary(grouping: components, by: \.type).mapValues(\.count)
+        return counts.sorted { lhs, rhs in
+            if lhs.value != rhs.value { return lhs.value > rhs.value }
+            return lhs.key < rhs.key
+        }.map { (type: $0.key, count: $0.value) }
+    }
+
+    init(
+        schema: String = "sugar.aibom.v0",
+        generatedAt: Date? = nil,
+        scope: AibomScope = AibomScope(),
+        components: [AibomComponent] = [],
+        coverage: AibomCoverage = AibomCoverage(),
+        limitations: [String] = [],
+        eventsScanned: Int = 0,
+        componentLimit: Int = 250,
+        truncated: Bool = false
+    ) {
+        self.schema = schema
+        self.generatedAt = generatedAt
+        self.scope = scope
+        self.components = components
+        self.coverage = coverage
+        self.limitations = limitations
+        self.eventsScanned = eventsScanned
+        self.componentLimit = componentLimit
+        self.truncated = truncated
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case schema
+        case generatedAt
+        case scope
+        case components
+        case coverage
+        case limitations
+        case eventsScanned
+        case componentLimit
+        case truncated
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schema = try container.decodeIfPresent(String.self, forKey: .schema) ?? "sugar.aibom.v0"
+        generatedAt = try container.decodeIfPresent(Date.self, forKey: .generatedAt)
+        scope = try container.decodeIfPresent(AibomScope.self, forKey: .scope) ?? AibomScope()
+        components = try container.decodeIfPresent([AibomComponent].self, forKey: .components) ?? []
+        coverage = try container.decodeIfPresent(AibomCoverage.self, forKey: .coverage) ?? AibomCoverage()
+        limitations = try container.decodeIfPresent([String].self, forKey: .limitations) ?? []
+        eventsScanned = try container.decodeIfPresent(Int.self, forKey: .eventsScanned) ?? 0
+        componentLimit = try container.decodeIfPresent(Int.self, forKey: .componentLimit) ?? 250
+        truncated = try container.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
+    }
+}
+
+extension JSONValue {
+    /// Scalar text for previews; objects/arrays/nil produce `nil`.
+    var scalarText: String? {
+        switch self {
+        case .string(let value): return value
+        case .number(let value):
+            return value == value.rounded() ? String(Int(value)) : String(value)
+        case .bool(let value): return value ? "true" : "false"
+        case .null, .array, .object: return nil
+        }
+    }
+}

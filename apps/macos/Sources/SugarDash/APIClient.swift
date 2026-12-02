@@ -237,9 +237,14 @@ struct APIClient {
     }
 
     let baseURL: URL
+    /// Optional bearer token for remote/team dashboards. Works for both the
+    /// REST endpoints and the `/api/events` SSE stream.
+    let token: String?
 
-    init(baseURL: URL) {
+    init(baseURL: URL, token: String? = nil) {
         self.baseURL = baseURL
+        let cleaned = token?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.token = (cleaned?.isEmpty == false) ? cleaned : nil
     }
 
     // MARK: Reads
@@ -339,6 +344,28 @@ struct APIClient {
         return try decode(EvidenceReport.self, from: data)
     }
 
+    /// `GET /api/traces?limit=N` — derived session traces from the event spine.
+    func traces(limit: Int = 100) async throws -> TraceListResponse {
+        var request = makeRequest(path: "api/traces", method: "GET")
+        request.url = url(path: "api/traces", queryItems: [
+            URLQueryItem(name: "limit", value: String(min(max(limit, 1), 100)))
+        ])
+        let data = try await perform(request)
+        return try decode(TraceListResponse.self, from: data)
+    }
+
+    /// `GET /api/traces/{id}` — one trace summary + flat spans.
+    func traceDetail(id: String) async throws -> TraceDetail {
+        let data = try await send("api/traces/\(escaped(id))")
+        return try decode(TraceDetail.self, from: data)
+    }
+
+    /// `GET /api/aibom` — observed runtime inventory (`sugar.aibom.v0`).
+    func aibom() async throws -> AibomReport {
+        let data = try await send("api/aibom")
+        return try decode(AibomReport.self, from: data)
+    }
+
     // MARK: Writes
 
     func createTask(_ body: TaskCreate) async throws -> Task {
@@ -387,14 +414,7 @@ struct APIClient {
     /// socket, none reached the loop) even though the same code streamed fine
     /// in debug. The delegate delivers each chunk as it lands.
     func eventStream() -> AsyncThrowingStream<SSEEvent, Error> {
-        let streamURL = url(path: "api/events")
-        var request = URLRequest(url: streamURL)
-        request.httpMethod = "GET"
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.timeoutInterval = 60
-        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
-
+        let request = makeStreamRequest()
         let source = SSEDataSource()
         let chunks = source.start(request)
 
@@ -444,13 +464,34 @@ struct APIClient {
         return components?.url ?? base
     }
 
-    private func makeRequest(path: String, method: String) -> URLRequest {
+    /// Request builder kept internal so tests can assert the bearer header
+    /// without performing network I/O.
+    func makeRequest(path: String, method: String) -> URLRequest {
         var request = URLRequest(url: url(path: path))
         request.httpMethod = method
         request.timeoutInterval = 20
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        applyAuthorization(to: &request)
         return request
+    }
+
+    /// The SSE request follows the same auth rules as REST. Kept internal for
+    /// header tests; `eventStream()` uses it so there is only one construction.
+    func makeStreamRequest() -> URLRequest {
+        var request = URLRequest(url: url(path: "api/events"))
+        request.httpMethod = "GET"
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.timeoutInterval = 60
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        applyAuthorization(to: &request)
+        return request
+    }
+
+    private func applyAuthorization(to request: inout URLRequest) {
+        guard let token, !token.isEmpty else { return }
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
     }
 
     private func send(_ path: String, method: String = "GET") async throws -> Data {
@@ -516,12 +557,32 @@ struct APIClient {
         }
     }
 
+    /// Test seam for the status-code → user-message mapping; production calls go
+    /// through `perform`'s `serverError(status:data:)`.
+    static func serverErrorForTesting(status: Int, data: Data) -> APIError {
+        serverError(status: status, data: data)
+    }
+
     private static func serverError(status: Int, data: Data) -> APIError {
         struct ErrorBody: Decodable {
             var error: String?
             var detail: String?
         }
         let body = try? JSONDecoder().decode(ErrorBody.self, from: data)
+        if status == 401 {
+            return .server(
+                status: status,
+                code: body?.error ?? "unauthorized",
+                message: "Authentication required. Set the dashboard API token in the sidebar."
+            )
+        }
+        if status == 403 {
+            return .server(
+                status: status,
+                code: body?.error ?? "forbidden",
+                message: "This token is not allowed to perform that action (read-only token?)."
+            )
+        }
         let message: String
         switch body?.error {
         case "validation_error":

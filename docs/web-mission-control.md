@@ -103,16 +103,20 @@ the live stream.
 |---|---|---|
 | Tasks, task detail | ✅ | ✅ |
 | Activity feed | ✅ | ✅ |
-| Coverage | ✅ | ✅ (after the parity update) |
-| Evidence | ✅ | ✅ (after the parity update) |
+| Coverage | ✅ | ✅ |
+| Evidence | ✅ | ✅ |
+| Traces | ✅ | ✅ |
+| Audit / observed AIBOM | ✅ | ✅ (download still web-only) |
 | Live floor + streaming console | — | ✅ |
 | Trends charts | ✅ | ✅ |
 | Runs on Linux/Windows | ✅ | — |
-| Remote/token-protected board | ✅ via browser cookie/token | loopback only today |
+| Remote/token-protected board | ✅ via browser cookie/token | ✅ via bearer token (Keychain) |
 
-So Linux/Windows users get the full control-plane views (tasks, activity,
-coverage, evidence and Trends); the macOS app remains the place for the animated
-Live floor and streaming console.
+The browser and SugarDash now share the core control-plane views: tasks, activity,
+Trends, Traces, Coverage, Evidence and observed AIBOM. SugarDash remains the
+native client for the animated Live floor and streaming console; the browser
+remains the place to download the scoped audit package. SugarDash stores its
+bearer token in the macOS Keychain and sends it on REST and SSE requests.
 
 ## Remote/team mode
 
