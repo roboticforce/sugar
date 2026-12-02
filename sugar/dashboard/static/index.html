@@ -858,6 +858,74 @@
     .audit-package-controls input[type="date"] { flex: 1 1 auto; }
   }
 
+
+  /* Trends (web parity with SugarDash). Read-only time-bucketed work analytics;
+     charts are inline SVG built from /api/trends, no external assets. */
+  .trends-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+  .trends-pane[hidden] { display: none; }
+  .trends-head {
+    flex: none; display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap;
+    padding: 9px 14px; background: var(--panel-2); border: 1px solid var(--border);
+    border-radius: var(--radius); color: var(--muted); font-size: 11.5px;
+  }
+  .trends-head b { color: var(--text); font-size: 13px; }
+  .trends-head label { font-size: 10.5px; letter-spacing: 0.7px; text-transform: uppercase; }
+  .trends-head select {
+    background: var(--bg-alt); border: 1px solid var(--border); border-radius: 7px;
+    padding: 2px 8px; font-size: 12px; color: var(--text);
+  }
+  .trends-head select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .trends-scroll { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 12px; }
+  .trends-caveat {
+    flex: none; padding: 8px 12px; border: 1px solid rgba(210, 153, 34, 0.5);
+    background: rgba(210, 153, 34, 0.08); color: var(--yellow);
+    border-radius: var(--radius); font-size: 12px;
+  }
+  .trends-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
+  .trends-metric {
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 9px 12px; min-width: 0;
+  }
+  .trends-metric-label { display: block; color: var(--muted); font-size: 10.5px; letter-spacing: 0.8px; text-transform: uppercase; }
+  .trends-metric-value { display: block; margin-top: 3px; font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .trends-metric-note { display: block; color: var(--muted); font-size: 10.5px; margin-top: 1px; }
+  .trends-state {
+    color: var(--muted); text-align: center; padding: 26px 16px; font-size: 13px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+  }
+  .trends-state[hidden] { display: none; }
+  .trends-card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+  .trends-card[hidden] { display: none; }
+  .trends-card-head {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--panel-2);
+  }
+  .trends-card-head h3 { margin: 0; font-size: 10.5px; letter-spacing: 0.8px; text-transform: uppercase; color: var(--muted); }
+  .trends-chart-wrap { overflow-x: auto; padding: 8px 8px 2px; }
+  .trends-chart-svg { display: block; width: 100%; min-width: 560px; height: 280px; }
+  .trends-chart-svg text { fill: var(--muted); font-size: 10px; font-family: var(--mono, monospace); }
+  .trends-chart-svg .trends-grid { stroke: rgba(34, 48, 66, 0.8); stroke-width: 1; }
+  .trends-chart-svg .trends-axis { stroke: var(--border); stroke-width: 1; }
+  .trends-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 6px 12px 10px; color: var(--muted); font-size: 11.5px; }
+  .trends-legend-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .trends-swatch { width: 9px; height: 9px; border-radius: 2px; flex: none; }
+  .trends-legend-item b { color: var(--text); font-variant-numeric: tabular-nums; }
+  .trends-table-wrap { overflow: auto; border-top: 1px solid var(--border); }
+  .trends-table { width: 100%; min-width: 620px; border-collapse: collapse; font-size: 12px; }
+  .trends-table th {
+    text-align: right; color: var(--muted); font-size: 10px; letter-spacing: 0.6px;
+    text-transform: uppercase; padding: 6px 10px; border-bottom: 1px solid var(--border);
+    background: var(--panel-2); white-space: nowrap;
+  }
+  .trends-table th:first-child, .trends-table td:first-child { text-align: left; }
+  .trends-table td { padding: 5px 10px; border-bottom: 1px solid rgba(34, 48, 66, 0.65); text-align: right; font-variant-numeric: tabular-nums; }
+  .trends-table tr:last-child td { border-bottom: none; }
+  .trends-table .trends-total-row td { font-weight: 650; color: var(--text); }
+  @media (max-width: 700px) {
+    .trends-head select { flex: 1 1 auto; }
+    .trends-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .trends-chart-svg { min-width: 680px; }
+  }
 </style>
 </head>
 <body>
@@ -891,6 +959,7 @@
       <button type="button" data-view="tasks" role="tab" aria-selected="false">Tasks</button>
       <button type="button" data-view="activity" role="tab" aria-selected="false">Activity</button>
       <button type="button" data-view="traces" role="tab" aria-selected="false">Traces</button>
+      <button type="button" data-view="trends" role="tab" aria-selected="false">Trends</button>
       <button type="button" data-view="audit" role="tab" aria-selected="false">Audit</button>
     </div>
     <div class="chips" id="status-chips" hidden></div>
@@ -1068,6 +1137,69 @@
           <div class="trace-card-body" id="trace-inspector"></div>
         </section>
       </div>
+    </div>
+  </div>
+  <div class="trends-pane" id="trends-pane" hidden>
+    <div class="trends-head">
+      <b>Trends</b>
+      <span id="trends-note">task, event and harness-reported usage over time</span>
+      <span class="muted" id="trends-readonly">read-only</span>
+      <span class="spacer"></span>
+      <label for="trends-range">Range</label>
+      <select id="trends-range" aria-label="Trends time range">
+        <option value="24h">Last 24 hours</option>
+        <option value="7d" selected>Last 7 days</option>
+        <option value="30d">Last 30 days</option>
+      </select>
+      <label for="trends-group">Group</label>
+      <select id="trends-group" aria-label="Group trends by">
+        <option value="actor" selected>actor</option>
+        <option value="harness">harness</option>
+        <option value="project">project</option>
+      </select>
+      <label for="trends-metric">Metric</label>
+      <select id="trends-metric" aria-label="Trends chart metric">
+        <option value="tasks_completed" selected>tasks completed</option>
+        <option value="tasks_failed">tasks failed</option>
+        <option value="cost_usd">cost (reported)</option>
+        <option value="tokens">tokens</option>
+      </select>
+      <button class="btn" id="trends-refresh" type="button">Refresh</button>
+    </div>
+    <div class="trends-scroll" id="trends-scroll">
+      <div class="trends-caveat" id="trends-caveat">
+        Cost is <strong>harness-reported usage metadata, not billing</strong>; no pricing is invented here.
+        Missing or unreported usage counts as zero.
+      </div>
+      <div class="trends-summary" id="trends-summary" aria-label="Trends summary">
+        <div class="trends-metric"><span class="trends-metric-label">Completed</span><span class="trends-metric-value" id="trends-completed">—</span></div>
+        <div class="trends-metric"><span class="trends-metric-label">Failed</span><span class="trends-metric-value" id="trends-failed">—</span></div>
+        <div class="trends-metric"><span class="trends-metric-label">Events</span><span class="trends-metric-value" id="trends-events">—</span></div>
+        <div class="trends-metric"><span class="trends-metric-label">Reported cost</span><span class="trends-metric-value" id="trends-cost">—</span><span class="trends-metric-note">not billing</span></div>
+        <div class="trends-metric"><span class="trends-metric-label">Tokens</span><span class="trends-metric-value" id="trends-tokens">—</span><span class="trends-metric-note">in + out</span></div>
+      </div>
+      <div class="trends-state" id="trends-state">Loading trends…</div>
+      <section class="trends-card" id="trends-chart-card" aria-label="Trends chart" hidden>
+        <div class="trends-card-head">
+          <h3 id="trends-chart-title">Trend</h3>
+          <span class="muted" id="trends-chart-note"></span>
+          <span class="spacer"></span>
+          <span class="muted" id="trends-chart-scope"></span>
+        </div>
+        <div class="trends-chart-wrap">
+          <svg id="trends-chart" class="trends-chart-svg" role="img" aria-label="Trend line chart"></svg>
+        </div>
+        <div class="trends-legend" id="trends-legend"></div>
+      </section>
+      <section class="trends-card" id="trends-table-card" aria-label="Trends per-series totals" hidden>
+        <div class="trends-card-head"><h3>Per-series totals</h3><span class="spacer"></span><span class="muted" id="trends-table-note"></span></div>
+        <div class="trends-table-wrap">
+          <table class="trends-table">
+            <thead><tr><th>Group</th><th>Completed</th><th>Failed</th><th>Events</th><th>Tokens</th><th>Cost (reported)</th></tr></thead>
+            <tbody id="trends-table-body"></tbody>
+          </table>
+        </div>
+      </section>
     </div>
   </div>
   <div class="audit-pane" id="audit-pane" hidden>
@@ -1437,6 +1569,13 @@
     attentionLoaded: false,
     attentionFilter: "all",
     overviewUsage: null,
+    // Trends (web parity): read-only /api/trends snapshot, controls, chart.
+    trends: null,
+    trendsError: null,
+    trendsLoading: false,
+    trendsRange: "7d",
+    trendsGroup: "actor",
+    trendsMetric: "tasks_completed",
     // Audit / AIBOM (Phase 1c): read-only observed inventory + coverage.
     auditProject: "",
     auditSince: "",
@@ -2196,13 +2335,14 @@
     const overview = state.view === "overview";
     const activity = state.view === "activity";
     const traces = state.view === "traces";
+    const trends = state.view === "trends";
     const audit = state.view === "audit";
     Array.prototype.forEach.call($("view-switch").querySelectorAll("button[data-view]"), function (button) {
       const active = button.dataset.view === state.view;
       button.classList.toggle("active", active);
       button.setAttribute("aria-selected", active ? "true" : "false");
     });
-    const taskChrome = activity || traces || overview || audit;
+    const taskChrome = activity || traces || trends || overview || audit;
     $("status-chips").hidden = taskChrome;
     $("type-filter").hidden = taskChrome;
     $("project-filter").hidden = taskChrome;
@@ -2212,11 +2352,13 @@
     $("tasks-pane").hidden = activity || traces || overview || audit;
     $("activity-pane").hidden = !activity;
     $("traces-pane").hidden = !traces;
+    $("trends-pane").hidden = !trends;
     $("audit-pane").hidden = !audit;
     renderRows();
     if (overview) renderOverview();
     if (activity) renderFeed();
     if (traces) renderTracesView();
+    if (trends) renderTrends();
     if (audit) renderAudit();
     renderDrawer();
   }
@@ -2225,10 +2367,12 @@
     const next = view === "overview" ? "overview"
       : view === "activity" ? "activity"
         : view === "traces" ? "traces"
-          : view === "audit" ? "audit" : "tasks";
+          : view === "trends" ? "trends"
+            : view === "audit" ? "audit" : "tasks";
     const enteringOverview = next === "overview" && state.view !== "overview";
     const enteringActivity = next === "activity" && state.view !== "activity";
     const enteringTraces = next === "traces" && state.view !== "traces";
+    const enteringTrends = next === "trends" && state.view !== "trends";
     const enteringAudit = next === "audit" && state.view !== "audit";
     state.view = next;
     renderView();
@@ -2239,6 +2383,8 @@
     if (enteringTraces && !state.tracesLoaded) loadTraces();
     // Overview is a landing surface: refresh attention/usage/traces on entry.
     if (enteringOverview) loadOverview();
+    // Trends is a read-only snapshot: load on each open (and on control change).
+    if (enteringTrends) loadTrends();
     // Audit inventory/coverage are read-only snapshots; load when the tab opens.
     if (enteringAudit) loadAudit();
   }
@@ -2333,7 +2479,9 @@
     // The feed/traces views take the full width; switching back restores the
     // drawer for the still-selected task (selection is never cleared).
     if (state.view === "activity" || state.view === "traces" ||
-      state.view === "overview" || state.view === "audit") { drawer.hidden = true; return; }
+      state.view === "trends" || state.view === "overview" || state.view === "audit") {
+      drawer.hidden = true; return;
+    }
     if (!state.selectedId) { drawer.hidden = true; return; }
     const task = state.tasks.get(state.selectedId);
     if (!task) { drawer.hidden = true; return; }
@@ -2819,6 +2967,353 @@
       }
       if (live) live.textContent = "unavailable";
       reportError(error);
+    }
+  }
+
+  // ------------------------------------------------- trends (web parity)
+
+  // Read-only time-bucketed work analytics from /api/trends (docs/trends.md).
+  // No chart library/CDN: the chart is inline SVG built with DOM nodes.
+  const TREND_RANGES = {
+    "24h": { ms: 24 * 60 * 60 * 1000, bucket: "hour", label: "last 24 hours" },
+    "7d": { ms: 7 * 24 * 60 * 60 * 1000, bucket: "day", label: "last 7 days" },
+    "30d": { ms: 30 * 24 * 60 * 60 * 1000, bucket: "day", label: "last 30 days" }
+  };
+  const TREND_GROUP_LABELS = { actor: "actor", harness: "harness", project: "project" };
+  const TREND_METRICS = {
+    tasks_completed: { label: "tasks completed", kind: "count" },
+    tasks_failed: { label: "tasks failed", kind: "count" },
+    cost_usd: { label: "reported cost", kind: "cost" },
+    tokens: { label: "tokens", kind: "tokens" }
+  };
+  const TREND_SVG_NS = "http:" + "//www.w3.org/2000/svg";
+  const TREND_COLORS = [
+    "#58a6ff", "#3fb950", "#d29922", "#bc8cff", "#f85149", "#39c5cf",
+    "#db6d28", "#a5d6ff", "#7ee787", "#ffa657"
+  ];
+  const TREND_MAX_CHART_SERIES = 8;
+  const TREND_NICE_STEPS = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000];
+
+  function trendsRange() {
+    return TREND_RANGES[state.trendsRange] || TREND_RANGES["7d"];
+  }
+
+  function trendsUrl() {
+    const range = trendsRange();
+    const until = new Date();
+    const since = new Date(until.getTime() - range.ms);
+    const params = [
+      "since=" + encodeURIComponent(since.toISOString()),
+      "until=" + encodeURIComponent(until.toISOString()),
+      "bucket=" + encodeURIComponent(range.bucket),
+      "group_by=" + encodeURIComponent(state.trendsGroup || "actor")
+    ];
+    return "/api/trends?" + params.join("&");
+  }
+
+  function trendMetricValue(point, metric) {
+    if (!point || typeof point !== "object") return 0;
+    if (metric === "tokens") {
+      return (Number(point.tokens_in) || 0) + (Number(point.tokens_out) || 0);
+    }
+    const value = Number(point[metric]);
+    return Number.isFinite(value) && value > 0 ? value : 0;
+  }
+
+  function trendSeriesValue(series, metric) {
+    const total = series && series.totals;
+    if (!total || typeof total !== "object") return 0;
+    if (metric === "tokens") {
+      return (Number(total.tokens_in) || 0) + (Number(total.tokens_out) || 0);
+    }
+    const value = Number(total[metric]);
+    return Number.isFinite(value) && value > 0 ? value : 0;
+  }
+
+  function trendFormatMetric(value, metric) {
+    const config = TREND_METRICS[metric] || TREND_METRICS.tasks_completed;
+    if (config.kind === "cost") return formatCost(value);
+    if (config.kind === "tokens") return formatTokens(value);
+    return String(Math.round(Number(value) || 0));
+  }
+
+  function trendBucketLabel(bucket) {
+    const parsed = Date.parse(bucket);
+    if (Number.isNaN(parsed)) return String(bucket || "");
+    const date = new Date(parsed);
+    const range = trendsRange();
+    if (range.bucket === "hour") {
+      return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    }
+    return date.toLocaleDateString([], { month: "short", day: "numeric" });
+  }
+
+  function trendNiceMax(value) {
+    const target = Math.max(1, Number(value) || 1);
+    for (let index = 0; index < TREND_NICE_STEPS.length; index += 1) {
+      const step = TREND_NICE_STEPS[index];
+      if (target <= step) return step;
+    }
+    const magnitude = Math.pow(10, Math.floor(Math.log10(target)));
+    return Math.ceil(target / magnitude) * magnitude;
+  }
+
+  function svgNode(name, attrs) {
+    const node = document.createElementNS(TREND_SVG_NS, name);
+    if (attrs) {
+      Object.keys(attrs).forEach(function (key) { node.setAttribute(key, String(attrs[key])); });
+    }
+    return node;
+  }
+
+  function setTrendText(id, value) {
+    const node = $(id);
+    if (node) node.textContent = value === undefined || value === null ? "—" : String(value);
+  }
+
+  function renderTrendSummary(totals) {
+    const safe = totals && typeof totals === "object" ? totals : {};
+    setTrendText("trends-completed", String(Number(safe.tasks_completed) || 0));
+    setTrendText("trends-failed", String(Number(safe.tasks_failed) || 0));
+    setTrendText("trends-events", String(Number(safe.events) || 0));
+    setTrendText("trends-cost", formatCost(safe.cost_usd));
+    setTrendText(
+      "trends-tokens",
+      formatTokens((Number(safe.tokens_in) || 0) + (Number(safe.tokens_out) || 0))
+    );
+  }
+
+  function renderTrendChart(payload) {
+    const svg = $("trends-chart");
+    if (!svg) return;
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    const buckets = Array.isArray(payload.buckets) ? payload.buckets : [];
+    const series = Array.isArray(payload.series) ? payload.series.slice() : [];
+    const metric = state.trendsMetric;
+    if (!buckets.length || !series.length) return;
+
+    series.sort(function (a, b) {
+      return trendSeriesValue(b, metric) - trendSeriesValue(a, metric) ||
+        String(a.key || "").localeCompare(String(b.key || ""));
+    });
+    const chartSeries = series.slice(0, TREND_MAX_CHART_SERIES);
+    let maxValue = 0;
+    chartSeries.forEach(function (item) {
+      (item.points || []).forEach(function (point) {
+        maxValue = Math.max(maxValue, trendMetricValue(point, metric));
+      });
+    });
+    const top = trendNiceMax(maxValue);
+    const width = 920;
+    const height = 280;
+    const left = 58;
+    const right = 16;
+    const topPad = 14;
+    const bottom = 30;
+    const plotWidth = width - left - right;
+    const plotHeight = height - topPad - bottom;
+    svg.setAttribute("viewBox", "0 0 " + width + " " + height);
+
+    function xAt(index) {
+      if (buckets.length <= 1) return left + plotWidth / 2;
+      return left + (plotWidth * index) / (buckets.length - 1);
+    }
+    function yAt(value) {
+      return topPad + plotHeight - (plotHeight * value) / top;
+    }
+
+    for (let grid = 0; grid <= 4; grid += 1) {
+      const value = (top * grid) / 4;
+      const y = yAt(value);
+      svg.appendChild(svgNode("line", {
+        x1: left, x2: width - right, y1: y, y2: y, class: "trends-grid"
+      }));
+      const label = svgNode("text", { x: left - 8, y: y + 3, "text-anchor": "end" });
+      label.textContent = trendFormatMetric(value, metric);
+      svg.appendChild(label);
+    }
+    svg.appendChild(svgNode("line", {
+      x1: left, x2: width - right, y1: yAt(0), y2: yAt(0), class: "trends-axis"
+    }));
+
+    const labelIndexes = Array.from(new Set([0, Math.floor((buckets.length - 1) / 2), buckets.length - 1]));
+    labelIndexes.forEach(function (index) {
+      const x = xAt(index);
+      const tick = svgNode("line", {
+        x1: x, x2: x, y1: yAt(0), y2: yAt(0) + 4, class: "trends-axis"
+      });
+      svg.appendChild(tick);
+      const label = svgNode("text", { x: x, y: height - 10, "text-anchor": "middle" });
+      label.textContent = trendBucketLabel(buckets[index]);
+      svg.appendChild(label);
+    });
+
+    chartSeries.forEach(function (item, seriesIndex) {
+      const color = TREND_COLORS[seriesIndex % TREND_COLORS.length];
+      const points = buckets.map(function (bucket, index) {
+        const point = (item.points || []).find(function (entry) {
+          return entry && entry.bucket === bucket;
+        });
+        return [xAt(index), yAt(trendMetricValue(point, metric))];
+      });
+      if (!points.length) return;
+      const line = points.map(function (point, index) {
+        return (index ? "L" : "M") + point[0].toFixed(1) + " " + point[1].toFixed(1);
+      }).join(" ");
+      const area = "M" + points[0][0].toFixed(1) + " " + yAt(0).toFixed(1) + " " +
+        points.map(function (point) { return "L" + point[0].toFixed(1) + " " + point[1].toFixed(1); }).join(" ") +
+        " L" + points[points.length - 1][0].toFixed(1) + " " + yAt(0).toFixed(1) + " Z";
+      svg.appendChild(svgNode("path", { d: area, fill: color, "fill-opacity": "0.08", stroke: "none" }));
+      svg.appendChild(svgNode("path", {
+        d: line, fill: "none", stroke: color, "stroke-width": "2", "stroke-linejoin": "round"
+      }));
+      const title = svgNode("title");
+      title.textContent = String(item.key || "unknown") + ": " +
+        trendFormatMetric(trendSeriesValue(item, metric), metric);
+      svg.appendChild(title);
+    });
+    svg.setAttribute("aria-label", "Trend line chart: " + (TREND_METRICS[metric] || {}).label);
+  }
+
+  function renderTrendLegend(payload) {
+    const legend = $("trends-legend");
+    if (!legend) return;
+    const metric = state.trendsMetric;
+    const series = (Array.isArray(payload.series) ? payload.series.slice() : []).sort(function (a, b) {
+      return trendSeriesValue(b, metric) - trendSeriesValue(a, metric) ||
+        String(a.key || "").localeCompare(String(b.key || ""));
+    });
+    legend.replaceChildren();
+    series.slice(0, TREND_MAX_CHART_SERIES).forEach(function (item, index) {
+      const row = el("span", "trends-legend-item");
+      const swatch = el("span", "trends-swatch");
+      swatch.style.background = TREND_COLORS[index % TREND_COLORS.length];
+      row.appendChild(swatch);
+      row.appendChild(document.createTextNode(String(item.key || "unknown")));
+      row.appendChild(el("b", null, trendFormatMetric(trendSeriesValue(item, metric), metric)));
+      legend.appendChild(row);
+    });
+    if (series.length > TREND_MAX_CHART_SERIES) {
+      legend.appendChild(el("span", "trends-legend-item muted",
+        "+" + (series.length - TREND_MAX_CHART_SERIES) + " more in table"));
+    }
+  }
+
+  function renderTrendTable(payload) {
+    const body = $("trends-table-body");
+    const card = $("trends-table-card");
+    if (!body || !card) return;
+    const series = Array.isArray(payload.series) ? payload.series : [];
+    body.replaceChildren();
+    if (!series.length) {
+      card.hidden = true;
+      return;
+    }
+    card.hidden = false;
+    series.forEach(function (item) {
+      const row = document.createElement("tr");
+      row.appendChild(el("td", null, item.key || "unknown"));
+      row.appendChild(el("td", null, String(Number(item.totals && item.totals.tasks_completed) || 0)));
+      row.appendChild(el("td", null, String(Number(item.totals && item.totals.tasks_failed) || 0)));
+      row.appendChild(el("td", null, String(Number(item.totals && item.totals.events) || 0)));
+      row.appendChild(el("td", null, formatTokens(
+        (Number(item.totals && item.totals.tokens_in) || 0) +
+        (Number(item.totals && item.totals.tokens_out) || 0)
+      )));
+      row.appendChild(el("td", null, formatCost(item.totals && item.totals.cost_usd)));
+      body.appendChild(row);
+    });
+    const totals = payload.totals || {};
+    const row = document.createElement("tr");
+    row.className = "trends-total-row";
+    row.appendChild(el("td", null, "TOTAL"));
+    row.appendChild(el("td", null, String(Number(totals.tasks_completed) || 0)));
+    row.appendChild(el("td", null, String(Number(totals.tasks_failed) || 0)));
+    row.appendChild(el("td", null, String(Number(totals.events) || 0)));
+    row.appendChild(el("td", null, formatTokens(
+      (Number(totals.tokens_in) || 0) + (Number(totals.tokens_out) || 0)
+    )));
+    row.appendChild(el("td", null, formatCost(totals.cost_usd)));
+    body.appendChild(row);
+    const note = $("trends-table-note");
+    if (note) note.textContent = String(series.length) + " series · cost reported, not billing";
+  }
+
+  function renderTrends() {
+    const stateBox = $("trends-state");
+    const summary = $("trends-summary");
+    const chartCard = $("trends-chart-card");
+    const tableCard = $("trends-table-card");
+    if (!stateBox || !summary) return;
+    if (state.trendsLoading && !state.trends) {
+      stateBox.hidden = false;
+      stateBox.textContent = "Loading trends…";
+      if (chartCard) chartCard.hidden = true;
+      if (tableCard) tableCard.hidden = true;
+      return;
+    }
+    if (state.trendsError) {
+      stateBox.hidden = false;
+      stateBox.textContent = state.trendsError;
+      if (chartCard) chartCard.hidden = true;
+      if (tableCard) tableCard.hidden = true;
+      return;
+    }
+    const payload = state.trends;
+    if (!payload) {
+      stateBox.hidden = false;
+      stateBox.textContent = "Loading trends…";
+      return;
+    }
+    const totals = payload.totals || {};
+    renderTrendSummary(totals);
+    const range = trendsRange();
+    const metric = TREND_METRICS[state.trendsMetric] || TREND_METRICS.tasks_completed;
+    const title = $("trends-chart-title");
+    if (title) title.textContent = "Trend · " + metric.label;
+    const note = $("trends-chart-note");
+    if (note) note.textContent = range.label + " · " + (TREND_GROUP_LABELS[state.trendsGroup] || "actor") + " · " + range.bucket + " buckets";
+    const scope = $("trends-chart-scope");
+    if (scope) scope.textContent = payload.truncated ? "bounded scan (truncated)" : "";
+    const hasActivity = Number(totals.events) > 0 ||
+      Number(totals.tasks_completed) > 0 || Number(totals.tasks_failed) > 0 ||
+      (Number(totals.tokens_in) || 0) + (Number(totals.tokens_out) || 0) > 0 ||
+      Number(totals.cost_usd) > 0;
+    if (!hasActivity) {
+      stateBox.hidden = false;
+      stateBox.textContent = "No activity in this range.";
+      if (chartCard) chartCard.hidden = true;
+      if (tableCard) tableCard.hidden = true;
+      return;
+    }
+    stateBox.hidden = true;
+    if (chartCard) chartCard.hidden = false;
+    renderTrendChart(payload);
+    renderTrendLegend(payload);
+    renderTrendTable(payload);
+  }
+
+  async function loadTrends() {
+    if (state.trendsLoading) return;
+    state.trendsLoading = true;
+    state.trendsError = null;
+    const refresh = $("trends-refresh");
+    if (refresh) refresh.disabled = true;
+    renderTrends();
+    try {
+      state.trends = await api.get(trendsUrl());
+    } catch (error) {
+      state.trends = null;
+      if (error && (error.status === 404 || error.status === 405 || error.status === 503)) {
+        state.trendsError = "Trends unavailable on this server";
+      } else {
+        state.trendsError = "Trends failed to load: " +
+          (error && error.message ? error.message : "request failed");
+      }
+    } finally {
+      state.trendsLoading = false;
+      if (refresh) refresh.disabled = false;
+      renderTrends();
     }
   }
 
@@ -5997,6 +6492,19 @@
       state.usageGroup = event.target.value || "harness";
       loadUsage();
     });
+    $("trends-range").addEventListener("change", function (event) {
+      state.trendsRange = event.target.value || "7d";
+      loadTrends();
+    });
+    $("trends-group").addEventListener("change", function (event) {
+      state.trendsGroup = event.target.value || "actor";
+      loadTrends();
+    });
+    $("trends-metric").addEventListener("change", function (event) {
+      state.trendsMetric = event.target.value || "tasks_completed";
+      renderTrends();
+    });
+    $("trends-refresh").addEventListener("click", function () { loadTrends(); });
     $("btn-new").addEventListener("click", function () { openForm(null); });
     $("overview-refresh").addEventListener("click", function () { loadOverview(); });
     $("audit-refresh").addEventListener("click", function () { loadAudit(); });

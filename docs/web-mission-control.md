@@ -23,7 +23,7 @@ tokens (see [Board Server](board-server.md)).
 | **Activity** | Live event feed with usage/cost summary, per-task context, streaming updates |
 | **Coverage** | Harness detection/installation, L0–L3 fidelity, transport, events/24h, last seen, notes |
 | **Evidence** | Verification, policy and approval records with passed/failed/blocked summaries, task/kind/status filters |
-| **Trends API** | `/api/trends` is available; the visual Trends view is currently in SugarDash |
+| **Trends** | Time-bucketed work analytics: completed/failed tasks, event volume, tokens and harness-reported cost over 24h/7d/30d, grouped by actor/harness/project |
 
 ### Tasks
 
@@ -40,6 +40,27 @@ tokens (see [Board Server](board-server.md)).
 ### Evidence
 
 <img src="images/web-evidence.png" alt="Evidence panel showing passed, failed and approval records" width="880">
+
+### Trends
+
+The **Trends** tab is a read-only visual view over `GET /api/trends` (contract:
+[`docs/trends.md`](./trends.md)). It shows summary tiles (completed, failed,
+events, reported cost, tokens), an inline SVG line/area chart and a per-series
+totals table.
+
+Controls:
+
+- **Range** — last 24 hours (hourly buckets), last 7 days or last 30 days (daily
+  buckets).
+- **Group** — actor, harness or project.
+- **Metric** — tasks completed, tasks failed, cost (reported) or tokens.
+- **Refresh** — re-reads the current range; the view loads on tab open and on
+  any control change, with no chart library/CDN and no background polling.
+
+Empty ranges show `No activity in this range.`; an older server without the
+endpoint shows `Trends unavailable on this server`. The caveat is explicit:
+**cost is harness-reported usage metadata, not billing**, and missing/unreported
+usage counts as zero. No pricing is invented client-side.
 
 ## Near real-time, how it works
 
@@ -85,13 +106,13 @@ the live stream.
 | Coverage | ✅ | ✅ (after the parity update) |
 | Evidence | ✅ | ✅ (after the parity update) |
 | Live floor + streaming console | — | ✅ |
-| Trends charts | API only | ✅ |
+| Trends charts | ✅ | ✅ |
 | Runs on Linux/Windows | ✅ | — |
 | Remote/token-protected board | ✅ via browser cookie/token | loopback only today |
 
 So Linux/Windows users get the full control-plane views (tasks, activity,
-coverage, evidence); the macOS app remains the place for the animated Live floor,
-console and Trends charts.
+coverage, evidence and Trends); the macOS app remains the place for the animated
+Live floor and streaming console.
 
 ## Remote/team mode
 
@@ -110,8 +131,8 @@ hosted by us. See [Board Server](board-server.md) for the threat model.
 - Python 3.11+ and a modern browser. No Node build step, no CDN dependency.
 - The web UI talks to one board (Sugar queue or Hermes Kanban) through the frozen
   REST/SSE contract in [Local Dashboard API](local-dashboard.md).
-- Native SugarDash-only views are listed above; they are not a reason to install
-  the app unless you want the Live floor, console or Trends charts.
+- Native SugarDash-only views (Live floor, streaming console) are listed above;
+  they are not a reason to install the app if the browser views are enough.
 - Very large activity histories are paged by the feed; use filters or the API
   for bulk export.
 
