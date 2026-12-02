@@ -72,6 +72,18 @@ stored by `notarytool store-credentials`); the script submits the DMG, waits for
 the result and staples the ticket. Without a Developer ID certificate the build
 still succeeds — it is simply ad-hoc.
 
+**Release workflow automation.** `/.github/workflows/release.yml` supports the
+same signing/notarization for tagged releases **optionally**, gated on secrets.
+Leave the secrets unset and CI keeps producing the ad-hoc DMG and attaching it
+to the GitHub Release exactly as before. To enable Developer ID signing and
+notarization, configure the repository/environment secrets documented in
+[docs/dev/release-process.md](../../docs/dev/release-process.md#macos-dmg-signing-and-notarization-optional):
+the workflow imports the base64 `.p12` into a temporary keychain, creates a
+temporary notary profile from the app-specific password/team ID, builds with
+`--identity`/`--notarize`, then deletes the keychain. It never stores or prints
+credentials. Missing notary credentials produce a signed but un-notarized DMG
+with a warning; the release is not failed by optional macOS packaging.
+
 The script also disables SwiftPM's manifest sandbox and points its caches at
 `/tmp/sugar-swift-cache` (override with `SUGAR_SWIFT_CACHE=...`). Those flags make
 the build reproducible in restricted environments (CI containers, agent
