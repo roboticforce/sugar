@@ -277,7 +277,7 @@ emits (`sugar emit` / `POST /api/events`), and audit exports are files you write
 No. Add the MCP servers (tasks + memory) or use the CLI/REST API. The built-in runner is optional.
 
 **Is it production-ready?**
-The 3.10 line is an early release: used daily, with a large test suite and CI across Linux/macOS/Windows, but
+The 3.11 line is an early release: used daily, with a large test suite and CI across Linux/macOS/Windows, but
 expect rough edges. Start with a demo board or a side project, then move your real queue over.
 
 </details>
@@ -332,6 +332,7 @@ claim work.
 - [Local Dashboard API](docs/local-dashboard.md) — frozen REST/SSE contract
 - [Trends](docs/trends.md) · [Telemetry](docs/telemetry.md) · [Telemetry Adapters](docs/telemetry-adapters.md) · [Usage & cost](docs/usage.md) · [Spend attribution](docs/spend-attribution.md) · [Evidence ledger](docs/evidence.md)
 - [Trace Explorer](docs/traces.md) · [Observed AIBOM](docs/aibom.md) · [Audit exports](docs/audit.md) · [Audit packages](docs/audit-package.md)
+- [MCP Registry and Copilot plugin](docs/mcp-registry.md) — official Tasks/Memory listings, PyPI ownership and Copilot-app install
 - [Board Server](docs/board-server.md) — team/remote access and TLS
 - [Storage Port](docs/storage-port.md) · [Adapters](docs/adapters.md) — backends and harness playbook
 - [Harness verification](docs/harness-verification.md) — real CLI/config checks for the installed harnesses
@@ -340,7 +341,7 @@ claim work.
 
 ## Status and roadmap
 
-Sugar is an early 3.10 release. The stable parts: the task store contract, the event spine schema, the REST/SSE
+Sugar is an early 3.11 release. The stable parts: the task store contract, the event spine schema, the REST/SSE
 contract and the audit format. The moving parts: live telemetry wiring, remote/mobile access, approval policies
 and additional runners.
 
