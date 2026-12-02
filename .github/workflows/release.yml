@@ -94,15 +94,75 @@ jobs:
     needs: create-release
     # Packaging failure must never fail a release that already published.
     continue-on-error: true
+    env:
+      # All optional. With none set, the job keeps the existing ad-hoc DMG path.
+      SUGAR_CODESIGN_IDENTITY: ${{ secrets.SUGAR_CODESIGN_IDENTITY }}
+      SUGAR_CODESIGN_CERTIFICATE: ${{ secrets.SUGAR_CODESIGN_CERTIFICATE }}
+      SUGAR_CODESIGN_CERTIFICATE_PASSWORD: ${{ secrets.SUGAR_CODESIGN_CERTIFICATE_PASSWORD }}
+      SUGAR_NOTARY_PROFILE: ${{ secrets.SUGAR_NOTARY_PROFILE }}
+      SUGAR_NOTARY_APPLE_ID: ${{ secrets.SUGAR_NOTARY_APPLE_ID }}
+      SUGAR_NOTARY_TEAM_ID: ${{ secrets.SUGAR_NOTARY_TEAM_ID }}
+      SUGAR_NOTARY_PASSWORD: ${{ secrets.SUGAR_NOTARY_PASSWORD }}
 
     steps:
     - uses: actions/checkout@v4
 
-    - name: Build universal DMG (ad-hoc signed)
+    - name: Import Developer ID certificate (optional)
       run: |
+        set -euo pipefail
+        if [[ -z "${SUGAR_CODESIGN_IDENTITY:-}" ]]; then
+          echo "No Developer ID identity configured; using the ad-hoc signing path."
+          exit 0
+        fi
+        if [[ -z "${SUGAR_CODESIGN_CERTIFICATE:-}" || -z "${SUGAR_CODESIGN_CERTIFICATE_PASSWORD:-}" ]]; then
+          echo "::error::SUGAR_CODESIGN_IDENTITY is set but SUGAR_CODESIGN_CERTIFICATE or SUGAR_CODESIGN_CERTIFICATE_PASSWORD is missing."
+          exit 1
+        fi
+        keychain_path="$RUNNER_TEMP/sugar-signing.keychain-db"
+        keychain_password="$(uuidgen)"
+        security create-keychain -p "$keychain_password" "$keychain_path"
+        security set-keychain-settings -lut 21600 "$keychain_path"
+        security unlock-keychain -p "$keychain_password" "$keychain_path"
+        printf '%s' "$SUGAR_CODESIGN_CERTIFICATE" | python3 -c 'import base64, sys; sys.stdout.buffer.write(base64.b64decode(sys.stdin.read()))' > "$RUNNER_TEMP/sugar-developer-id.p12"
+        security import "$RUNNER_TEMP/sugar-developer-id.p12"           -P "$SUGAR_CODESIGN_CERTIFICATE_PASSWORD"           -A -t cert -f pkcs12 -k "$keychain_path"
+        security list-keychain -d user -s "$keychain_path" $(security list-keychain -d user | tr -d '"')
+        security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain_path"
+        echo "SUGAR_KEYCHAIN_PATH=$keychain_path" >> "$GITHUB_ENV"
+
+    - name: Build universal DMG (ad-hoc, or signed/notarized when configured)
+      run: |
+        set -euo pipefail
         chmod +x apps/macos/build-app.sh apps/macos/build-dmg.sh
+        args=(--universal)
+        if [[ -n "${SUGAR_CODESIGN_IDENTITY:-}" ]]; then
+          args+=(--identity "$SUGAR_CODESIGN_IDENTITY")
+          if [[ -n "${SUGAR_NOTARY_PROFILE:-}" ]]; then
+            if [[ -n "${SUGAR_NOTARY_APPLE_ID:-}" && -n "${SUGAR_NOTARY_TEAM_ID:-}" && -n "${SUGAR_NOTARY_PASSWORD:-}" ]]; then
+              xcrun notarytool store-credentials "$SUGAR_NOTARY_PROFILE"                 --apple-id "$SUGAR_NOTARY_APPLE_ID"                 --team-id "$SUGAR_NOTARY_TEAM_ID"                 --password "$SUGAR_NOTARY_PASSWORD"
+              args+=(--notarize)
+            else
+              echo "::warning::SUGAR_NOTARY_PROFILE is set but SUGAR_NOTARY_APPLE_ID/TEAM_ID/PASSWORD are incomplete; building a signed DMG without notarization."
+            fi
+          fi
+          if [[ "${args[*]}" != *--notarize* ]]; then
+            echo "::warning::Building a Developer ID-signed DMG without notarization. Add notary credentials for a warning-free download."
+          fi
+        else
+          echo "No Developer ID signing secrets configured; building the existing ad-hoc DMG."
+          if [[ -n "${SUGAR_NOTARY_PROFILE:-}" ]]; then
+            echo "::warning::SUGAR_NOTARY_PROFILE is set without SUGAR_CODESIGN_IDENTITY; notarization is skipped."
+          fi
+        fi
         cd apps/macos
-        ./build-dmg.sh --universal
+        ./build-dmg.sh "${args[@]}"
+
+    - name: Cleanup signing keychain
+      if: always()
+      run: |
+        if [[ -n "${SUGAR_KEYCHAIN_PATH:-}" ]]; then
+          security delete-keychain "$SUGAR_KEYCHAIN_PATH" || true
+        fi
+        rm -f "$RUNNER_TEMP/sugar-developer-id.p12"
 
     - name: Attach DMG to the release
       env:

@@ -219,6 +219,60 @@ npm publish
 
 **Version sync:** Keep `packages/mcp-server/package.json` version aligned with major Sugar releases when MCP functionality changes.
 
+## macOS DMG signing and notarization (optional)
+
+The release workflow builds the universal `SugarDash.app`/DMG on `macos-latest`.
+By default it is **ad-hoc signed** exactly as before: the DMG is attached to the
+GitHub Release and recipients may need one right-click **Open** (or
+`xattr -dr com.apple.quarantine`) the first time. The release itself is not
+blocked by macOS packaging: the DMG job has `continue-on-error: true`.
+
+For a warning-free download, configure these **optional repository/environment
+secrets** (never commit credentials):
+
+| Secret | Required for | Meaning |
+|---|---|---|
+| `SUGAR_CODESIGN_IDENTITY` | signing | Exact `Developer ID Application: Name (TEAMID)` identity |
+| `SUGAR_CODESIGN_CERTIFICATE` | signing | Base64 of the exported Developer ID Application `.p12` |
+| `SUGAR_CODESIGN_CERTIFICATE_PASSWORD` | signing | Password for that `.p12` |
+| `SUGAR_NOTARY_PROFILE` | notarization | Keychain profile name used by `notarytool` (for example `sugar-notary`) |
+| `SUGAR_NOTARY_APPLE_ID` | notarization | Apple ID for the notary credential |
+| `SUGAR_NOTARY_TEAM_ID` | notarization | Apple Developer Team ID |
+| `SUGAR_NOTARY_PASSWORD` | notarization | App-specific password for the Apple ID |
+
+Setup outline:
+
+1. Export the **Developer ID Application** certificate from Keychain Access as
+   a `.p12`; base64-encode it and set `SUGAR_CODESIGN_CERTIFICATE` plus its
+   password as secrets.
+2. Create an app-specific password for the Apple ID (or use a supported
+   notarytool API key) and set the notary secrets above.
+3. Keep the secrets at repository level or in a protected `release` environment;
+   the workflow only references them, and the macOS job logs are masked.
+4. No secrets are required for a normal release; the ad-hoc DMG path is unchanged.
+
+With signing configured, the job imports the certificate into a temporary
+keychain, builds with `build-dmg.sh --universal --identity ...`, signs the app and
+DMG with hardened runtime/timestamps, and — when notary credentials are present —
+stores a temporary `notarytool` profile, submits with `--wait`, and staples the
+ticket. The temporary keychain and `.p12` are deleted in an `always()` step.
+
+If `SUGAR_CODESIGN_IDENTITY` is set but the certificate secret is missing, the
+macOS job fails clearly (the release still succeeds because packaging is
+`continue-on-error`). If notary credentials are incomplete, it builds a signed
+but **un-notarized** DMG and emits a warning; it never claims notarization
+succeeded. Verifying a notarized build requires the real Apple credentials:
+
+```bash
+hdiutil verify apps/macos/dist/SugarDash-*.dmg
+codesign --verify --deep --strict --verbose=2 /Applications/SugarDash.app
+spctl --assess --type execute --verbose /Applications/SugarDash.app
+xcrun stapler validate apps/macos/dist/SugarDash-*.dmg
+```
+
+Without credentials, verification is limited to the ad-hoc build and DMG
+integrity; notarization cannot be performed or verified in this repository.
+
 ## Rollback
 
 If a release needs to be rolled back:
