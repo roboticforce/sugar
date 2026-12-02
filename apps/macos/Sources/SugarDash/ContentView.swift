@@ -79,10 +79,14 @@ struct ContentView: View {
                     ActivityFeedPane()
                 } else if model.showsTrends {
                     TrendsPane()
+                } else if model.showsTraces {
+                    TracesPane()
                 } else if model.showsCoverage {
                     CoveragePane()
                 } else if model.showsEvidence {
                     EvidencePane()
+                } else if model.showsAudit {
+                    AuditPane()
                 } else {
                     TaskListPane(showCreateTask: $showCreateTask, editingTask: $editingTask)
                 }
@@ -218,6 +222,8 @@ struct SidebarView: View {
 
     @State private var urlDraft = ""
     @State private var urlError: String?
+    @State private var tokenDraft = ""
+    @State private var tokenError: String?
     @FocusState private var urlFieldFocused: Bool
 
     private var sidebarSelection: Binding<SidebarItem?> {
@@ -227,8 +233,10 @@ struct SidebarView: View {
                 case .live: return .live
                 case .activity: return .activity
                 case .trends: return .trends
+                case .traces: return .traces
                 case .coverage: return .coverage
                 case .evidence: return .evidence
+                case .audit: return .audit
                 case .tasks: return .status(model.statusFilter)
                 }
             },
@@ -240,10 +248,14 @@ struct SidebarView: View {
                     model.showActivity()
                 case .trends:
                     model.showTrends()
+                case .traces:
+                    model.showTraces()
                 case .coverage:
                     model.showCoverage()
                 case .evidence:
                     model.showEvidence()
+                case .audit:
+                    model.showAudit()
                 case .status(let filter):
                     model.selectSection(.tasks)
                     model.statusFilter = filter
@@ -322,6 +334,21 @@ struct SidebarView: View {
                 }
                 .tag(SidebarItem.trends)
                 .accessibilityLabel("Trends")
+
+                HStack(spacing: 8) {
+                    Image(systemName: "point.3.connected.trianglepath.dotted")
+                        .frame(width: 18)
+                        .foregroundStyle(model.showsTraces ? Color.accentColor : .secondary)
+                    Text("Traces")
+                    Spacer(minLength: 8)
+                    if !model.traces.isEmpty {
+                        Text("\(model.traces.count)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .tag(SidebarItem.traces)
+                .accessibilityLabel("Traces")
             }
 
             Section("Mission Control") {
@@ -356,6 +383,22 @@ struct SidebarView: View {
                 }
                 .tag(SidebarItem.evidence)
                 .accessibilityLabel(evidenceAccessibilityLabel)
+
+                HStack(spacing: 8) {
+                    Image(systemName: "list.bullet.rectangle.portrait")
+                        .frame(width: 18)
+                        .foregroundStyle(model.showsAudit ? Color.accentColor : .secondary)
+                    Text("Audit")
+                    Spacer(minLength: 8)
+                    if let aibom = model.aibom, !aibom.components.isEmpty {
+                        Text("\(aibom.components.count)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .help("Observed AIBOM components (not a complete AIBOM)")
+                    }
+                }
+                .tag(SidebarItem.audit)
+                .accessibilityLabel("Audit, observed AIBOM")
             }
 
             if let health = model.health {
@@ -413,6 +456,51 @@ struct SidebarView: View {
                     .disabled(urlDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
 
+            HStack(spacing: 6) {
+                SecureField(
+                    model.hasRemoteToken ? "Token set — enter to replace" : "Bearer token (optional)",
+                    text: $tokenDraft
+                )
+                .textFieldStyle(.roundedBorder)
+                .onSubmit { applyToken() }
+                Button("Set") { applyToken() }
+                    .disabled(tokenDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if model.hasRemoteToken {
+                    Button("Clear", role: .destructive) {
+                        model.clearRemoteToken()
+                        tokenDraft = ""
+                        tokenError = nil
+                    }
+                    .help("Remove the saved token from Keychain")
+                }
+            }
+            Text("Sent as Authorization: Bearer on REST and SSE. Saved in Keychain.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+            if let tokenError {
+                Text(tokenError)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+            if let warning = model.tokenPersistenceWarning {
+                Text(warning)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if model.isUnauthorized {
+                Label(model.authorizationMessage ?? "Authentication required.", systemImage: "lock.trianglebadge.exclamationmark")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if model.isReadOnly {
+                Label("Read-only token: writes are disabled.", systemImage: "lock")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             if let urlError {
                 Text(urlError)
                     .font(.caption)
@@ -454,6 +542,15 @@ struct SidebarView: View {
             urlError = "Enter an http(s) URL, e.g. http://127.0.0.1:7331"
         }
     }
+
+    private func applyToken() {
+        if model.applyRemoteToken(tokenDraft) {
+            tokenDraft = ""
+            tokenError = nil
+        } else {
+            tokenError = "The token must be a single line without control characters."
+        }
+    }
 }
 
 // MARK: - Task list
@@ -471,7 +568,9 @@ struct TaskListPane: View {
         @Bindable var model = model
 
         Group {
-            if model.isUnreachable {
+            if model.isUnauthorized && model.tasks.isEmpty {
+                unauthorizedState
+            } else if model.isUnreachable {
                 unreachableState
             } else if model.tasks.isEmpty && (model.connection == .connecting || model.connection == .idle) {
                 loadingState
@@ -515,6 +614,22 @@ struct TaskListPane: View {
     }
 
     // MARK: States
+
+    private var unauthorizedState: some View {
+        ContentUnavailableView {
+            Label("Authentication required", systemImage: "lock.trianglebadge.exclamationmark")
+        } description: {
+            VStack(spacing: 8) {
+                Text(model.authorizationMessage ?? "The dashboard at \(model.serverURLString) requires a bearer token.")
+                Text("Set the dashboard API token in the sidebar (stored in Keychain). The token is sent as Authorization: Bearer on REST and SSE requests.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        } actions: {
+            Button("Reconnect") { model.reconnect() }
+                .buttonStyle(.borderedProminent)
+        }
+    }
 
     private var unreachableState: some View {
         ContentUnavailableView {

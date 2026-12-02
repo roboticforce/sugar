@@ -12,24 +12,40 @@ the app.
 ## Requirements
 
 - macOS 14 or newer (developed against macOS 26 / Swift 6.4, Xcode 27.1).
-- The dashboard backend running locally:
+- The dashboard backend running locally or on a reachable team host:
   `pip install 'sugarai[dashboard]'`, then from your project directory:
 
   ```bash
-  sugar dashboard          # http://127.0.0.1:7331 by default
+  sugar dashboard          # http://127.0.0.1:7331 by default (loopback, no auth)
   ```
 
-  (Loopback only; v1 has no authentication.) Without the backend the app shows a
-  clear empty state with the configured URL and a **Reconnect** button.
-- No third-party Swift dependencies, no network access at build time.
+  For a remote/team board, the server enables token auth explicitly:
+
+  ```bash
+  # On the server; put TLS in front (reverse proxy) for any non-loopback bind.
+  sugar dashboard --bind 0.0.0.0 --allow-remote --token-file ~/.sugar/board-tokens
+  ```
+
+  Token file format is one `name:read|write:<token>` per line, mode `0600`
+  (see `docs/board-server.md`). Copy one person's token into SugarDash's
+  sidebar; the app sends it as `Authorization: Bearer …` on REST and SSE.
+  Without the backend the app shows a clear empty state with the configured URL
+  and a **Reconnect** button.
+- Optional: a trusted repository/team host with TLS and a bearer token; no
+  third-party Swift dependencies and no network access at build time.
 
 ## Build
 
 ```bash
 cd apps/macos
+swift test                  # XCTest suite (no third-party dependencies)
 swift build -c release      # plain SwiftPM build
 ./build-app.sh              # builds release + assembles dist/SugarDash.app
 ```
+
+In restricted build environments (agent sandboxes, some CI containers) SwiftPM's
+manifest sandbox can be denied; the Tests section below shows the
+`--disable-sandbox`/cache-path flags used by the build script.
 
 `build-app.sh` produces:
 
@@ -44,6 +60,45 @@ dist/SugarDash.app/
 and ad-hoc signs it (`codesign -s -`). The bundle is launchable with
 `open dist/SugarDash.app`; it is not notarized or signed with a Developer ID,
 which is expected for a local/dev build.
+
+## Remote/team connection and bearer auth
+
+SugarDash is a client of the dashboard backend. Local loopback mode remains
+unauthenticated; remote/team mode uses scoped bearer tokens supplied by the
+server (`read` or `write`; `write` implies `read`). Do not expose a dashboard
+without TLS and tokens.
+
+1. Start the backend with remote mode and a token file (server side):
+
+   ```bash
+   sugar dashboard --bind 0.0.0.0 --allow-remote --token-file ~/.sugar/board-tokens
+   ```
+
+2. In SugarDash, set **Dashboard server** to the URL (e.g.
+   `https://sugar.example.com`) and paste a token into the **Bearer token**
+   secure field. It is sent as `Authorization: Bearer <token>` on every REST
+   request and on the `/api/events` SSE stream.
+3. Changing the URL or token reconnects the stream; a `read` token can browse
+   everything read-only (writes are disabled), and a `write` token enables the
+   normal write actions.
+
+**Storage.** The token is saved in the macOS Keychain
+(`io.roboticforce.sugardash` / `dashboard-api-token`) and loaded at launch; it is
+never written to `UserDefaults`, diagnostics, logs, the activity spine or any
+visible label. The sidebar shows only "token set"/clear, never the value. If
+Keychain persistence is unavailable the token remains active for the session and
+the app shows a warning. Use **Clear** to remove it from the Keychain.
+
+**Failure states.** The app reports `401`/`403` explicitly (authentication
+required or read-only/forbidden token) instead of a generic connection error.
+`write` permission is enforced by the server; the app disables write controls
+when `/api/health` reports read-only.
+
+**Web deep link caveat.** The Audit view's **Open in Web UI** link is built with
+`?token=<token>` because the browser dashboard uses that documented query
+parameter. That puts the token in browser history, proxy logs and any shared
+screen; prefer a read-scope token, use HTTPS, and rotate/clear it when done.
+SugarDash does not auto-open the browser or transmit the token anywhere else.
 
 ## Distribution (DMG)
 
@@ -95,6 +150,26 @@ The card links to <https://roboticforce.io/privacy> and
 "Copy diagnostics" copies version, macOS version, dashboard URL, connection state
 and task count to the clipboard — nothing is sent anywhere.
 
+## Limitations (v0.1 slice)
+
+- **Remote auth is bearer-token only.** No SSO/OIDC, user accounts, per-task ACLs
+  or cookie login; the token file is server-side and tokens are read at server
+  startup. TLS must come from a reverse proxy for non-loopback use.
+- **Audit package download is not in the app yet.** The Audit view is a read-only
+  observed-inventory/coverage snapshot; use the web Mission Control deep link for
+  package download and full filters. The deep link carries the token in the query
+  string (browser history/proxy logs) as documented above.
+- **Observed AIBOM is not complete.** It reflects only telemetry that reached the
+  event spine; it makes no standards-conformance, license, supplier or
+  completeness claim. Read the server-provided limitations in the view.
+- **Traces are derived read-only projections.** The list is bounded (up to 100
+  traces) and detail is a projected view of the spine; it is not a full prompt or
+  payload archive. The app does not replace the web Trace Explorer's advanced
+  filters.
+- **Token leakage is avoided by design (no logs/diagnostics/UserDefaults), but a
+  tokenized web deep link is still a URL secret.** Prefer read-scope tokens and
+  rotate/clear them after use.
+
 ## Feedback (explicit, never telemetry)
 
 Help → **Send Feedback…** opens a form (Bug / Feature request / Other + message +
@@ -123,6 +198,29 @@ python3 make-icon.py --preview     # writes Resources/AppIcon.icns + /tmp previe
 `build-app.sh` copies it into the bundle and sets `CFBundleIconFile`; the DMG
 picker, Finder, Dock and About window all use it.
 
+### Traces (read-only)
+
+A dependency-free Trace Explorer over the derived session traces
+(`GET /api/traces`, `/api/traces/{id}`). The list shows title, harness/project,
+status, duration, turns, tool calls and tokens; selecting a trace loads its flat
+span list and renders a timeline with session → turn → tool/MCP/LLM/approval/
+artifact/subagent spans, statuses, durations, actor/model and a bounded one-line
+attribute preview. Parent/child indentation supports subagent hierarchies. The
+list refreshes every 20 s only while visible; detail loads on selection and stale
+responses are discarded. Servers without the endpoint show a clear
+"Traces unavailable" state.
+
+### Audit / observed AIBOM (read-only)
+
+`GET /api/aibom` observed runtime inventory (`sugar.aibom.v0`): component counts
+(and per-component type/name/events/projects), events scanned, coverage by
+harness/fidelity, the server's limitations, and an explicit banner that this is
+**observed runtime inventory only — not a complete AIBOM** (no declared
+inventory, model weights, training data, licenses or suppliers). It refreshes
+every 30 s while visible. **Audit-package download is not implemented in
+SugarDash yet**; **Open in Web UI** opens the browser Mission Control for package
+download, evidence links and full filters, with the token-query caveat above.
+
 ## Run
 
 ```bash
@@ -135,13 +233,14 @@ The app opens one window:
 
 - **Sidebar** — status filters (All / Pending / Active / Hold / Completed /
   Failed) with live counters, **Live** (agents at work), **Activity** (event
-  feed), **Trends** (Charts analytics), **Coverage** (adapter fidelity matrix)
-  and **Evidence** (verification/policy/approval feed), the server URL field
-  (persisted in `UserDefaults`), connection state, and the server's DB
-  path/version. The last selected view (Tasks / Live / Activity / Trends /
-  Coverage / Evidence) is persisted with `@AppStorage`, so relaunching the app
-  returns to it (default: Tasks). Unknown persisted values migrate safely to
-  Tasks.
+  feed), **Trends** (Charts analytics), **Traces** (derived session traces),
+  **Coverage** (adapter fidelity matrix), **Evidence** (verification/policy/
+  approval feed) and **Audit** (observed AIBOM), the server URL field
+  (persisted in `UserDefaults`), the bearer-token secure field (Keychain only),
+  token state, connection state, and the server's DB path/version. The last
+  selected view (Tasks / Live / Activity / Trends / Traces / Coverage / Evidence
+  / Audit) is persisted with `@AppStorage`, so relaunching the app returns to it
+  (default: Tasks). Unknown persisted values migrate safely to Tasks.
 - **Task inspector** — the detail pane (`TaskDetailView`) is a native inspector
   that appears **only when a task is selected**; clearing the selection hides it and
   gives the width back to the task list / Live floor / Activity / Trends /
@@ -238,7 +337,12 @@ covers the `/api/trends` payload (full, tolerant, zero-filled alignment, empty),
 range→since/until/bucket math with an injected clock, dimension/metric mapping,
 failure-rate and weighted cycle-time aggregation, formatting, palette stability
 and the persisted-view/query-key helpers; `ActivityTests.swift` covers the
-event spine.
+event spine. New for this slice: `RemoteAuthTests.swift` covers REST + SSE bearer
+headers, token normalization, injected Keychain-store persistence/clear,
+control-character rejection, Keychain-failure warning, 401/403 mapping and the
+tokenized web-URL helper; `TracesAuditTests.swift` covers trace list/summary/
+span/detail decoding (full, sparse, tolerant), AIBOM report/component/coverage/
+limitations decoding, trace formatting/depth/preview and the new section flags.
 
 ```bash
 swift test
@@ -262,18 +366,23 @@ apps/macos/
 ├── Sources/SugarDash/
 │   ├── SugarDashApp.swift            # @main, WindowGroup + MenuBarExtra
 │   ├── Models.swift                  # Task / Stats / Health / LiveAgent + JSON & date decoding
-│   ├── APIClient.swift               # REST + SSE (delegate-backed transport)
-│   ├── AppModel.swift                # @MainActor @Observable store
+│   ├── APIClient.swift               # REST + SSE (delegate-backed transport, bearer auth)
+│   ├── AppModel.swift                # @MainActor @Observable store, auth/traces/audit state
+│   ├── TokenStore.swift              # Keychain-backed bearer token persistence
 │   ├── ContentView.swift             # NavigationSplitView + list/sidebar/toolbar + detail inspector
 │   ├── LiveFloorPane.swift           # "Agents at work" floor + current action + ticker
 │   ├── LiveConsolePane.swift         # streaming console, filters, auto-scroll
 │   ├── TrendsPane.swift              # Swift Charts trends (range/dimension/metric)
+│   ├── TracesPane.swift              # derived trace list + span timeline
+│   ├── AuditPane.swift               # observed AIBOM / audit parity
 │   ├── CoveragePane.swift            # Mission Control coverage matrix
 │   ├── EvidencePane.swift            # Mission Control evidence feed + filters
 │   ├── TaskDetailView.swift          # read-only detail + actions
 │   └── TaskEditorView.swift          # add/edit sheet
 ├── Tests/SugarDashTests/
 │   ├── DecodingTests.swift
+│   ├── RemoteAuthTests.swift
+│   ├── TracesAuditTests.swift
 │   ├── ActivityTests.swift
 │   ├── SSEStreamTests.swift
 │   ├── LiveTests.swift
@@ -286,10 +395,10 @@ apps/macos/
 ## Notes / v1 limitations
 
 - One connection per app instance; no multi-server support.
-- The board server now supports opt-in remote access with scoped bearer tokens
-  (`--bind --allow-remote --token-file`), but the app has no token field yet, so it
-  still expects a loopback/unauthenticated board. Remote TLS is terminated by a
-  reverse proxy (see `docs/board-server.md`).
+- Remote/team access uses opt-in dashboard bearer tokens
+  (`--bind --allow-remote --token-file`) entered in the sidebar's secure token
+  field and stored in Keychain; unauthenticated loopback mode remains supported.
+  TLS is terminated by a reverse proxy (see `docs/board-server.md`).
 - "Hold" sends a fixed reason (`Held from the SugarDash app`); the v1 UI has no
   reason prompt.
 - The editor's assigned-agent field sends `""` to clear an assignment (the
