@@ -75,8 +75,10 @@ Documentation for developers who want to **contribute** to Sugar:
 ## 📖 External Resources
 
 - **[GitHub Repository](https://github.com/roboticforce/sugar)** - Source code and issue tracking
+- **[PyPI Package](https://pypi.org/project/sugarai/)** - Installable `sugarai` package and release artifacts
+- **[MCP Registry](https://registry.modelcontextprotocol.io/)** - Official registry listings for Sugar Tasks and Sugar Memory
+- **[GitHub Copilot plugin marketplace](https://github.com/roboticforce/copilot-plugins)** - Add the Sugar plugin in the Copilot app
 - **[Claude Code CLI Documentation](https://docs.anthropic.com/claude-code)** - Required dependency
-- **[PyPI Package](https://pypi.org/project/sugar/)** - Package distribution (coming soon)
 
 ## 💬 Getting Help
 
