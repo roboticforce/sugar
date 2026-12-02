@@ -534,7 +534,10 @@ class TestReport:
 
 
 @pytest.fixture
-def api_client(tmp_path, events_db):
+def api_client(tmp_path, events_db, monkeypatch):
+    # The sample events are older than the default 30-day retention window.
+    # Disable pruning so this historical fixture stays deterministic over time.
+    monkeypatch.setenv("SUGAR_EVENTS_RETENTION_DAYS", "0")
     app = create_app(str(tmp_path / "sugar.db"), events_db=str(events_db))
     with TestClient(app) as client:
         yield client
@@ -626,7 +629,8 @@ class TestTrendsAPI:
             assert response.status_code == 503
             assert response.json()["error"] == "spine_unavailable"
 
-    def test_token_auth_is_inherited(self, tmp_path, events_db):
+    def test_token_auth_is_inherited(self, tmp_path, events_db, monkeypatch):
+        monkeypatch.setenv("SUGAR_EVENTS_RETENTION_DAYS", "0")
         tokens = TokenRegistry([BoardToken("reader", "read", "read-token-123")])
         app = create_app(
             str(tmp_path / "sugar.db"),
