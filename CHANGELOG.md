@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Hermes plugin: installs the 3.11.x memory provider again** (`hermes-plugin/`, plugin 0.3.6): the
+  published manifest still pinned `sugarai>=3.10.6,<3.11`, so an install from the Hermes Market
+  resolved an older provider than the 3.11.x line the plugin has supported since 0.3.5. The pin is
+  now `sugarai>=3.11,<3.12`, and the 3.11.x support that sat on two unmerged branches ships with it.
+
 ## [3.11.4] - 2026-12-01
 
 ### Added
