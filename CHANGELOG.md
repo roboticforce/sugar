@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **GitHub Action: the default model is served again** (`.github`, `action/`): the `model` input
+  defaulted to `claude-sonnet-4-5`, which Anthropic retired on 2026-11-30 — so every workflow that
+  did not set the input received a 404 `not_found_error`. `action/action.yml`, a second manifest,
+  defaulted to `claude-sonnet-4-20250514`, retired in June 2026. Both now default to
+  `claude-sonnet-5-5`, the documented replacement; the entrypoint fallback reads one `DEFAULT_MODEL`
+  constant, and `tests/test_action_model.py` fails if the manifests, the constant, an example or a
+  workflow names a retired or imminently retired model. The Action never set `temperature` (removed
+  in API version `2026-10-21`), so nothing else had to change. Reported in #198.
+
 ## [3.11.4] - 2026-12-01
 
 ### Added

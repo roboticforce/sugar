@@ -15,15 +15,19 @@ from pathlib import Path
 # Add sugar to path if needed
 sys.path.insert(0, "/app")
 
-from sugar.agent import SugarAgent, SugarAgentConfig
-from sugar.profiles import IssueResponderProfile, ProfileConfig
-from sugar.integrations import GitHubClient
+from sugar.agent import SugarAgent, SugarAgentConfig  # noqa: E402
+from sugar.profiles import IssueResponderProfile, ProfileConfig  # noqa: E402
+from sugar.integrations import GitHubClient  # noqa: E402
 
 logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+    level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
 logger = logging.getLogger("sugar-action")
+
+# Keep in step with the `model` default in action.yml; tests/test_action_model.py
+# fails when they drift, because a stale default is a 404 not_found_error for
+# every workflow that does not set the input.
+DEFAULT_MODEL = "claude-sonnet-5-5"
 
 
 def get_env(name: str, default: str = "") -> str:
@@ -58,7 +62,7 @@ def should_skip_issue(issue: dict, skip_labels: list) -> tuple[bool, str]:
         return True, "Issue created by a bot"
 
     # Skip if has skip labels
-    issue_labels = [l.get("name", "") for l in issue.get("labels", [])]
+    issue_labels = [label.get("name", "") for label in issue.get("labels", [])]
     for skip_label in skip_labels:
         if skip_label in issue_labels:
             return True, f"Issue has skip label: {skip_label}"
@@ -82,10 +86,9 @@ def set_output(name: str, value: str) -> None:
 async def run_issue_responder(issue: dict, repo: str) -> dict:
     """Run the issue responder on an issue"""
     # Configuration from environment
-    model = get_env("SUGAR_MODEL", "claude-sonnet-4-5")
+    model = get_env("SUGAR_MODEL", DEFAULT_MODEL)
     confidence_threshold = float(get_env("SUGAR_CONFIDENCE_THRESHOLD", "0.7"))
     max_response_length = int(get_env("SUGAR_MAX_RESPONSE_LENGTH", "2000"))
-    dry_run = get_env("SUGAR_DRY_RUN", "false").lower() == "true"
 
     # Create profile
     profile_config = ProfileConfig(
@@ -126,10 +129,12 @@ async def run_issue_responder(issue: dict, repo: str) -> dict:
         )
 
         # Process output
-        result = await profile.process_output({
-            "content": response.content,
-            "success": response.success,
-        })
+        result = await profile.process_output(
+            {
+                "content": response.content,
+                "success": response.success,
+            }
+        )
 
         return result
 
@@ -143,7 +148,11 @@ async def main():
 
     # Get configuration
     mode = get_env("SUGAR_MODE", "auto")
-    skip_labels = [l.strip() for l in get_env("SUGAR_SKIP_LABELS", "").split(",") if l.strip()]
+    skip_labels = [
+        label.strip()
+        for label in get_env("SUGAR_SKIP_LABELS", "").split(",")
+        if label.strip()
+    ]
     dry_run = get_env("SUGAR_DRY_RUN", "false").lower() == "true"
 
     # Load event

@@ -30,7 +30,7 @@ jobs:
         uses: roboticforce/sugar@main
         with:
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
-          model: claude-sonnet-4-5
+          model: claude-sonnet-5-5
           confidence-threshold: '0.8'
           max-response-length: '2000'
 
@@ -49,7 +49,7 @@ jobs:
         with:
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
           mode: mention
-          model: claude-opus-4  # Use most powerful model for mentions
+          model: claude-opus-5-5  # Use most powerful model for mentions
           confidence-threshold: '0.7'
 
   # Triage new issues

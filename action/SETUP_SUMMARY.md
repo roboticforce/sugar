@@ -178,8 +178,8 @@ Comprehensive documentation including:
 - Dry-run mode
 
 ### 3. Model Selection
-- Supports all Claude 4 models
-- Default: claude-sonnet-4-5
+- Supports the Claude 4.6+ and Claude 5 model families
+- Default: claude-sonnet-5-5
 - Configurable per workflow
 
 ### 4. Quality Controls

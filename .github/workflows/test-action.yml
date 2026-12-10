@@ -81,9 +81,10 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Build Docker image
+        # The image needs the sugar package and requirements.txt from the repo
+        # root, so the build context is the root, not action/.
         run: |
-          cd action
-          docker build -t sugar-action:test .
+          docker build -f action/Dockerfile -t sugar-action:test .
 
       - name: Verify image
         run: |
@@ -127,7 +128,7 @@ jobs:
       - name: Test action in dry-run mode
         id: test-action
         continue-on-error: true
-        uses: ./action
+        uses: ./
         with:
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY || 'sk-test-dummy-key-for-validation' }}
           github-token: ${{ secrets.GITHUB_TOKEN }}

@@ -22,9 +22,9 @@ inputs:
     required: false
     default: 'auto'
   model:
-    description: 'Claude model to use (claude-sonnet-4-5, claude-sonnet-4, claude-opus-4)'
+    description: 'Claude model to use (claude-sonnet-5-5, claude-sonnet-4-6, claude-opus-5-5)'
     required: false
-    default: 'claude-sonnet-4-5'
+    default: 'claude-sonnet-5-5'
   confidence-threshold:
     description: 'Minimum confidence to auto-post (0.0-1.0)'
     required: false
