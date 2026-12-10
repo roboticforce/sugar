@@ -99,7 +99,7 @@ class GitHubIssue:
             body=data.get("body", "") or "",
             state=data.get("state", "open"),
             user=GitHubUser.from_dict(data.get("user", {})),
-            labels=[GitHubLabel.from_dict(l) for l in data.get("labels", [])],
+            labels=[GitHubLabel.from_dict(label) for label in data.get("labels", [])],
             created_at=data.get("created_at", ""),
             updated_at=data.get("updated_at", ""),
             comments_count=data.get("comments", 0),
@@ -115,7 +115,7 @@ class GitHubIssue:
             "body": self.body,
             "state": self.state,
             "user": {"login": self.user.login, "type": self.user.type},
-            "labels": [l.name for l in self.labels],
+            "labels": [label.name for label in self.labels],
             "created_at": self.created_at,
             "updated_at": self.updated_at,
             "comments_count": self.comments_count,
@@ -205,7 +205,10 @@ class GitHubClient:
                 "view",
                 str(issue_number),
                 "--json",
-                "number,title,body,state,author,labels,createdAt,updatedAt,comments,url",
+                (
+                    "number,title,body,state,author,labels,createdAt,"
+                    "updatedAt,comments,url"
+                ),
             ]
         )
 
@@ -286,7 +289,7 @@ class GitHubClient:
 
     def post_comment(self, issue_number: int, body: str) -> GitHubComment:
         """Post a comment on an issue"""
-        result = self._run_gh(
+        self._run_gh(
             [
                 "issue",
                 "comment",

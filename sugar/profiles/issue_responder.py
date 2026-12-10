@@ -9,10 +9,9 @@ This profile specializes in:
 - Applying confidence-based auto-posting
 """
 
-import json
 import logging
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 from ..config import PromptConfig
@@ -98,7 +97,10 @@ class IssueResponderProfile(BaseProfile):
                     "auto_post_threshold": 0.8,
                     "max_response_length": 2000,
                     "include_signature": True,
-                    "signature": "\n\n---\n*Sugar (AI Assistant) • [Learn more](https://github.com/roboticforce/sugar)*",
+                    "signature": (
+                        "\n\n---\n*Sugar (AI Assistant) • "
+                        "[Learn more](https://github.com/roboticforce/sugar)*"
+                    ),
                 },
             )
         super().__init__(config)
@@ -111,7 +113,8 @@ class IssueResponderProfile(BaseProfile):
             if repo:
                 repo_info = f"\nRepository: {repo}"
 
-        base_prompt = f"""You are Sugar, an AI assistant that helps respond to GitHub issues.
+        base_prompt = f"""You are Sugar, an AI assistant that helps respond
+to GitHub issues.
 
 {repo_info}
 
@@ -182,7 +185,8 @@ Only auto-post responses with confidence >= 0.8.
         raw_labels = issue.get("labels", [])
         # Handle labels as either strings or dicts with 'name' key
         labels = [
-            l.get("name", str(l)) if isinstance(l, dict) else str(l) for l in raw_labels
+            label.get("name", str(label)) if isinstance(label, dict) else str(label)
+            for label in raw_labels
         ]
         author = issue.get("user", {}).get("login", "unknown")
 
@@ -370,9 +374,9 @@ Provide your response in this format:
         if labels_match:
             labels_text = labels_match.group(1)
             result["suggested_labels"] = [
-                l.strip()
-                for l in labels_text.split(",")
-                if l.strip() and l.strip() not in ["None", "none", "-"]
+                label.strip()
+                for label in labels_text.split(",")
+                if label.strip() and label.strip() not in ["None", "none", "-"]
             ]
 
         # Extract the actual response section
@@ -424,7 +428,9 @@ Provide your response in this format:
         # Check confidence threshold
         if confidence < self.config.confidence_threshold:
             logger.warning(
-                f"Confidence {confidence} below threshold {self.config.confidence_threshold}"
+                "Confidence %s below threshold %s",
+                confidence,
+                self.config.confidence_threshold,
             )
             return False
 
