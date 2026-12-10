@@ -30,7 +30,7 @@ jobs:
 
       - name: Run Sugar Issue Responder
         id: responder
-        uses: ./action
+        uses: ./
         with:
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
           github-token: ${{ secrets.GITHUB_TOKEN }}

@@ -63,7 +63,7 @@ def should_skip_issue(issue: dict, skip_labels: list) -> tuple[bool, str]:
         return True, "Issue created by a bot"
 
     # Skip if has skip labels
-    issue_labels = [l.get("name", "") for l in issue.get("labels", [])]
+    issue_labels = [label.get("name", "") for label in issue.get("labels", [])]
     for skip_label in skip_labels:
         if skip_label in issue_labels:
             return True, f"Issue has skip label: {skip_label}"
@@ -90,7 +90,6 @@ async def run_issue_responder(issue: dict, repo: str) -> dict:
     model = get_env("SUGAR_MODEL", DEFAULT_MODEL)
     confidence_threshold = float(get_env("SUGAR_CONFIDENCE_THRESHOLD", "0.7"))
     max_response_length = int(get_env("SUGAR_MAX_RESPONSE_LENGTH", "2000"))
-    dry_run = get_env("SUGAR_DRY_RUN", "false").lower() == "true"
 
     # Create profile
     profile_config = ProfileConfig(
@@ -148,7 +147,11 @@ async def main():
 
     # Get configuration
     mode = get_env("SUGAR_MODE", "auto")
-    skip_labels = [l.strip() for l in get_env("SUGAR_SKIP_LABELS", "").split(",") if l.strip()]
+    skip_labels = [
+        label.strip()
+        for label in get_env("SUGAR_SKIP_LABELS", "").split(",")
+        if label.strip()
+    ]
     dry_run = get_env("SUGAR_DRY_RUN", "false").lower() == "true"
 
     # Load event

@@ -63,7 +63,6 @@ SOON_RETIRED_MODELS = {"claude-opus-4-5-20251101", "claude-opus-4-5"}
 
 SHIPPED_SURFACES = [
     "action.yml",
-    "action/action.yml",
     "action/entrypoint.py",
     "action/README.md",
     "action/SETUP_SUMMARY.md",
@@ -73,11 +72,11 @@ SHIPPED_SURFACES = [
 
 
 def _manifest_defaults() -> dict[str, str]:
-    defaults = {}
-    for rel in ("action.yml", "action/action.yml"):
-        data = yaml.safe_load((ROOT / rel).read_text())
-        defaults[rel] = data["inputs"]["model"]["default"]
-    return defaults
+    """The single action manifest. A second one (action/action.yml) used to exist,
+    defaulted to a model retired in June 2026, and could never build: its Dockerfile
+    needs the repo root as context. It was deleted rather than kept in step."""
+    data = yaml.safe_load((ROOT / "action.yml").read_text())
+    return {"action.yml": data["inputs"]["model"]["default"]}
 
 
 def _entrypoint_default() -> str:
