@@ -15,13 +15,12 @@ from pathlib import Path
 # Add sugar to path if needed
 sys.path.insert(0, "/app")
 
-from sugar.agent import SugarAgent, SugarAgentConfig
-from sugar.profiles import IssueResponderProfile, ProfileConfig
-from sugar.integrations import GitHubClient
+from sugar.agent import SugarAgent, SugarAgentConfig  # noqa: E402
+from sugar.profiles import IssueResponderProfile, ProfileConfig  # noqa: E402
+from sugar.integrations import GitHubClient  # noqa: E402
 
 logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+    level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
 logger = logging.getLogger("sugar-action")
 
@@ -130,10 +129,12 @@ async def run_issue_responder(issue: dict, repo: str) -> dict:
         )
 
         # Process output
-        result = await profile.process_output({
-            "content": response.content,
-            "success": response.success,
-        })
+        result = await profile.process_output(
+            {
+                "content": response.content,
+                "success": response.success,
+            }
+        )
 
         return result
 
