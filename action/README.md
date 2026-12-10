@@ -65,7 +65,7 @@ Open a new issue and watch Sugar analyze and respond!
 | `anthropic-api-key` | Anthropic API key for Claude | Yes | - |
 | `github-token` | GitHub token for API access | No | `${{ github.token }}` |
 | `mode` | Response mode: `auto`, `mention`, or `triage` | No | `auto` |
-| `model` | Claude model to use | No | `claude-sonnet-4-20250514` |
+| `model` | Claude model to use | No | `claude-sonnet-5-5` |
 | `confidence-threshold` | Minimum confidence to auto-post (0.0-1.0) | No | `0.7` |
 | `max-response-length` | Maximum response length in characters | No | `2000` |
 | `skip-labels` | Comma-separated labels to skip | No | `''` |
@@ -147,7 +147,7 @@ For maximum quality:
 - uses: roboticforce/sugar@main
   with:
     anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
-    model: 'claude-opus-4-5-20251101'
+    model: 'claude-opus-5-5'
     confidence-threshold: '0.8'
 ```
 

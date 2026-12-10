@@ -25,6 +25,11 @@ logging.basicConfig(
 )
 logger = logging.getLogger("sugar-action")
 
+# Keep in step with the `model` default in action.yml; tests/test_action_model.py
+# fails when they drift, because a stale default is a 404 not_found_error for
+# every workflow that does not set the input.
+DEFAULT_MODEL = "claude-sonnet-5-5"
+
 
 def get_env(name: str, default: str = "") -> str:
     """Get environment variable with default"""
@@ -82,7 +87,7 @@ def set_output(name: str, value: str) -> None:
 async def run_issue_responder(issue: dict, repo: str) -> dict:
     """Run the issue responder on an issue"""
     # Configuration from environment
-    model = get_env("SUGAR_MODEL", "claude-sonnet-4-5")
+    model = get_env("SUGAR_MODEL", DEFAULT_MODEL)
     confidence_threshold = float(get_env("SUGAR_CONFIDENCE_THRESHOLD", "0.7"))
     max_response_length = int(get_env("SUGAR_MAX_RESPONSE_LENGTH", "2000"))
     dry_run = get_env("SUGAR_DRY_RUN", "false").lower() == "true"

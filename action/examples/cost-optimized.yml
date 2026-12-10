@@ -26,7 +26,7 @@ jobs:
         uses: roboticforce/sugar@main
         with:
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
-          model: claude-sonnet-4  # Use Sonnet instead of Opus
+          model: claude-sonnet-5-5  # Use Sonnet instead of Opus
           confidence-threshold: '0.85'  # Higher threshold = fewer posts
           max-response-length: '1000'  # Shorter responses = lower cost
           skip-labels: 'wontfix,duplicate,spam,invalid'

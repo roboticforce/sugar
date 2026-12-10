@@ -35,7 +35,7 @@ jobs:
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           mode: auto
-          model: claude-sonnet-4-5
+          model: claude-sonnet-5-5
           confidence-threshold: '0.7'
           max-response-length: '2000'
           skip-labels: 'wontfix,duplicate,spam'

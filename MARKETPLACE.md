@@ -81,7 +81,7 @@ with:
 |-------|-------------|---------|
 | `anthropic-api-key` | Your Anthropic API key | Required |
 | `mode` | `auto`, `mention`, or `triage` | `auto` |
-| `model` | Claude model to use | `claude-sonnet-4-5` |
+| `model` | Claude model to use | `claude-sonnet-5-5` |
 | `confidence-threshold` | Min confidence to post (0.0-1.0) | `0.7` |
 | `skip-labels` | Labels to skip (comma-separated) | `''` |
 
