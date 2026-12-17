@@ -32,6 +32,8 @@ from sugar.dsh.parse import (
     ms_to_iso,
     normalize_since,
     parse_session_file,
+    read_new_session_events,
+    scan_zstd_frames,
     zstd_available,
 )
 from sugar.dsh.tail import (
@@ -561,6 +563,157 @@ class TestTail:
         )
         assert second.events == 0
         assert emitted == []
+
+    def test_unchanged_session_is_not_reparsed_when_cached(self, tmp_path, monkeypatch):
+        sessions = tmp_path / "sessions"
+        write_session(sessions, default_events())
+        state_path = tmp_path / "state.json"
+        cache = {}
+        first = tail_once(
+            sessions_dir=sessions,
+            state_path=state_path,
+            emit=lambda e: None,
+            context_cache=cache,
+        )
+        assert first.events == 8
+
+        import sugar.dsh.tail as tail_module
+
+        def fail_full_parse(*args, **kwargs):
+            raise AssertionError("unchanged session must not be re-decompressed")
+
+        monkeypatch.setattr(tail_module, "parse_session_file", fail_full_parse)
+        second = tail_once(
+            sessions_dir=sessions,
+            state_path=state_path,
+            emit=lambda e: None,
+            context_cache=cache,
+        )
+        assert second.events == 0
+        assert second.sessions == 1
+
+    def test_appended_zstd_frame_is_parsed_incrementally(self, tmp_path, monkeypatch):
+        sessions = tmp_path / "sessions"
+        path = write_session(sessions, default_events())
+        state_path = tmp_path / "state.json"
+        cache = {}
+        tail_once(
+            sessions_dir=sessions,
+            state_path=state_path,
+            emit=lambda e: None,
+            context_cache=cache,
+        )
+        with path.open("ab") as handle:
+            handle.write(
+                compress(json.dumps(event("turn/start", 10, {"turn": 2})) + "\n")
+            )
+
+        import sugar.dsh.tail as tail_module
+
+        def fail_full_parse(*args, **kwargs):
+            raise AssertionError("append must use the incremental frame path")
+
+        monkeypatch.setattr(tail_module, "parse_session_file", fail_full_parse)
+        emitted = []
+        result = tail_once(
+            sessions_dir=sessions,
+            state_path=state_path,
+            emit=emitted.append,
+            context_cache=cache,
+        )
+        assert len(emitted) == 1
+        assert emitted[0]["kind"] == "turn.started"
+        assert result.events == 1
+
+    def test_restart_resumes_without_reparsing_history(self, tmp_path, monkeypatch):
+        sessions = tmp_path / "sessions"
+        path = write_session(sessions, default_events())
+        state_path = tmp_path / "state.json"
+        tail_once(
+            sessions_dir=sessions,
+            state_path=state_path,
+            emit=lambda e: None,
+            context_cache={},
+        )
+        with path.open("ab") as handle:
+            handle.write(
+                compress(json.dumps(event("turn/start", 10, {"turn": 2})) + "\n")
+            )
+
+        import sugar.dsh.tail as tail_module
+
+        def fail_full_parse(*args, **kwargs):
+            raise AssertionError("restart must resume from the frame checkpoint")
+
+        monkeypatch.setattr(tail_module, "parse_session_file", fail_full_parse)
+        # Empty cache simulates a fresh process reading the saved checkpoint.
+        emitted = []
+        result = tail_once(
+            sessions_dir=sessions,
+            state_path=state_path,
+            emit=emitted.append,
+            context_cache={},
+        )
+        assert len(emitted) == 1
+        assert emitted[0]["kind"] == "turn.started"
+        assert result.events == 1
+
+    def test_legacy_checkpoint_without_mtime_skips_unchanged(
+        self, tmp_path, monkeypatch
+    ):
+        sessions = tmp_path / "sessions"
+        path = write_session(sessions, default_events())
+        state_path = tmp_path / "state.json"
+        key = str(path.resolve())
+        save_state(
+            {
+                "version": 1,
+                "sessions": {
+                    key: {
+                        "session_id": SESSION_ID,
+                        "last_seq": 9,
+                        "size": path.stat().st_size,
+                        "updated_at": "2026-01-01T00:00:00Z",
+                    }
+                },
+            },
+            state_path,
+        )
+
+        import sugar.dsh.tail as tail_module
+
+        def fail_full_parse(*args, **kwargs):
+            raise AssertionError("legacy size match must not trigger a full parse")
+
+        monkeypatch.setattr(tail_module, "parse_session_file", fail_full_parse)
+        result = tail_once(
+            sessions_dir=sessions,
+            state_path=state_path,
+            emit=lambda e: None,
+            context_cache={},
+        )
+        assert result.events == 0
+        saved = load_state(state_path)["sessions"][key]
+        assert isinstance(saved.get("mtime_ns"), int)
+
+    def test_zstd_frame_scanner_and_incomplete_trailing_frame(self, tmp_path):
+        first = compress(json.dumps(event("turn/start", 10, {"turn": 2})) + "\n")
+        second = compress(json.dumps(event("turn/end", 11, {"turn": 2})) + "\n")
+        assert len(scan_zstd_frames(first + second)) == 2
+        partial = (first + second)[:-3]
+        assert len(scan_zstd_frames(partial)) == 1
+        path = tmp_path / "partial.zstd"
+        path.write_bytes(partial)
+        events, next_offset, malformed = read_new_session_events(path, start_offset=0)
+        assert len(events) == 1 and malformed == 0
+        assert next_offset == len(first)
+        with path.open("ab") as handle:
+            handle.write(second[-3:])
+        events2, next_offset2, malformed2 = read_new_session_events(
+            path, start_offset=next_offset
+        )
+        assert len(events2) == 1 and malformed2 == 0
+        assert next_offset2 == len(first) + len(second)
 
     def test_new_file_discovered_later(self, tmp_path):
         sessions = tmp_path / "sessions"

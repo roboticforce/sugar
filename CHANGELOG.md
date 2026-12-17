@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`sugar tail dsh --watch` no longer burns a CPU core re-reading every session log every 2 seconds.** The watcher was re-decompressing and re-parsing all ~195 DSH sessions (hundreds of MB, tens of thousands of zstd frames) on every poll, idle or not; a single idle LaunchAgent reached ~100% CPU / >1 GB RSS. Unchanged logs are now skipped by size + `mtime_ns`, appended zstd frames are decompressed incrementally from a per-session `frame_offset`, and restarts resume from that checkpoint without replaying history. Truncated/replaced logs still fall back to a full parse. A legacy checkpoint (no mtime) with matching size is adopted without reparsing. Benchmark on the real 195-session store: first resume 0.09s, steady-state cycles 0.01–0.03s, ~25 MB RSS / <1% CPU (was 46s first cycle, ~2–4s per cycle, ~1 GB). (#214)
+- **GitHub Action: the default model is served again** (`.github`, `action/`): the `model` input
+  defaulted to `claude-sonnet-4-5`, which Anthropic retired on 2026-11-30 — so every workflow that
+  did not set the input received a 404 `not_found_error`. `action/action.yml`, a second manifest,
+  defaulted to `claude-sonnet-4-20250514`, retired in June 2026. Both now default to
+  `claude-sonnet-5-5`, the documented replacement; the entrypoint fallback reads one `DEFAULT_MODEL`
+  constant, and `tests/test_action_model.py` fails if the manifests, the constant, an example or a
+  workflow names a retired or imminently retired model. The Action never set `temperature` (removed
+  in API version `2026-10-21`), so nothing else had to change. Reported in #198.
+
 ## [3.11.4] - 2026-12-01
 
 ### Added
