@@ -47,6 +47,7 @@ Trace-enrichment mappings (frozen contract for the trace backend):
 
 from __future__ import annotations
 
+import io
 import json
 import re
 import shutil
@@ -133,6 +134,10 @@ class SessionParseResult:
     events: List[ParsedEvent] = field(default_factory=list)
     last_seq: int = 0
     malformed_lines: int = 0
+    #: Parser state (pending tool calls, team members, model, artifacts...).
+    #: Retained by the watcher so appended zstd frames can be mapped without
+    #: re-parsing the session's entire history on every poll.
+    context: Optional[Any] = None
 
     @property
     def count(self) -> int:
@@ -198,6 +203,152 @@ def decompress_session(path: Path, *, timeout: float = ZSTD_TIMEOUT_SECONDS) -> 
         "install `zstd` (brew install zstd / apt install zstd) or the "
         "`zstandard` Python package"
     )
+
+
+ZSTD_FRAME_MAGIC = b"\x28\xb5\x2f\xfd"
+_ZSTD_SKIPPABLE_MIN = 0x184D2A50
+_ZSTD_SKIPPABLE_MAX = 0x184D2A5F
+
+
+def scan_zstd_frames(data: bytes) -> List[Tuple[int, int]]:
+    """Return ``(start, end)`` byte offsets for each complete zstd frame.
+
+    DSH appends one independent zstd frame per write, so the compressed file is
+    a concatenation of thousands of small frames. Parsing frame headers lets us
+    decompress only newly appended frames instead of re-expanding the whole
+    history every poll. Incomplete trailing frames are omitted (they will be
+    picked up once the writer completes them).
+    """
+    frames: List[Tuple[int, int]] = []
+    pos = 0
+    total = len(data)
+    while pos + 4 <= total:
+        if data[pos : pos + 4] != ZSTD_FRAME_MAGIC:
+            break
+        start = pos
+        pos += 4
+        if pos >= total:
+            break
+        descriptor = data[pos]
+        pos += 1
+        single_segment = bool(descriptor & 0x20)
+        checksum = bool(descriptor & 0x04)
+        dict_id_flag = descriptor & 0x03
+        content_size_flag = descriptor >> 6
+        if not single_segment:
+            if pos >= total:
+                break
+            pos += 1  # Window_Descriptor
+        pos += (0, 1, 2, 4)[dict_id_flag]
+        if single_segment and content_size_flag == 0:
+            content_size_bytes = 1
+        else:
+            content_size_bytes = (0, 2, 4, 8)[content_size_flag]
+        pos += content_size_bytes
+        if pos > total:
+            break
+        complete = True
+        while True:
+            if pos + 3 > total:
+                complete = False
+                break
+            header = data[pos] | (data[pos + 1] << 8) | (data[pos + 2] << 16)
+            pos += 3
+            last_block = bool(header & 1)
+            block_type = (header >> 1) & 0x03
+            block_size = header >> 3
+            if block_type == 3:
+                complete = False
+                break
+            payload = 1 if block_type == 1 else block_size  # RLE payload is 1 byte
+            pos += payload
+            if pos > total:
+                complete = False
+                break
+            if last_block:
+                break
+        if not complete:
+            break
+        if checksum:
+            pos += 4
+            if pos > total:
+                break
+        frames.append((start, pos))
+    return frames
+
+
+def decompress_bytes(data: bytes, *, timeout: float = ZSTD_TIMEOUT_SECONDS) -> str:
+    """Decompress concatenated zstd frames from memory."""
+    binary = shutil.which("zstd")
+    if binary:
+        try:
+            completed = subprocess.run(
+                [binary, "-dc"],
+                input=data,
+                capture_output=True,
+                timeout=max(0.1, timeout),
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise DshParseError(f"cannot run zstd: {exc}") from exc
+        stdout = completed.stdout or b""
+        if stdout:
+            return stdout.decode("utf-8", "replace")
+        stderr = (completed.stderr or b"").decode("utf-8", "replace").strip()
+        raise DshParseError(
+            f"cannot decompress new session frames: {stderr[:300] or 'zstd produced no output'}"
+        )
+    if zstd_available():  # pragma: no cover - optional dependency
+        import zstandard  # type: ignore[import-not-found]
+
+        try:
+            reader = zstandard.ZstdDecompressor().stream_reader(io.BytesIO(data))
+            return reader.read().decode("utf-8", "replace")
+        except Exception as exc:  # noqa: BLE001
+            raise DshParseError(f"cannot decompress new session frames: {exc}") from exc
+    raise DshConfigError(
+        "DSH session logs are zstd-compressed but no decompressor is available; "
+        "install `zstd` (brew install zstd / apt install zstd) or the "
+        "`zstandard` Python package"
+    )
+
+
+def read_new_session_events(
+    path: Path, *, start_offset: int, timeout: float = ZSTD_TIMEOUT_SECONDS
+) -> Tuple[List[Dict[str, Any]], int, int]:
+    """Decompress complete frames appended after *start_offset*.
+
+    Returns ``(raw_events, next_offset, malformed_lines)``. ``next_offset`` is
+    the end of the last complete frame, so an incomplete trailing frame is
+    retried on the next poll instead of being dropped.
+    """
+    session_path = Path(path)
+    try:
+        with session_path.open("rb") as handle:
+            handle.seek(max(0, int(start_offset)))
+            data = handle.read()
+    except OSError as exc:
+        raise DshParseError(f"cannot read {session_path}: {exc}") from exc
+    if not data:
+        return [], max(0, int(start_offset)), 0
+    frames = scan_zstd_frames(data)
+    if not frames:
+        return [], max(0, int(start_offset)), 0
+    last_end = frames[-1][1]
+    payload = data[:last_end]
+    text = decompress_bytes(payload, timeout=timeout)
+    objects, malformed = parse_json_lines(text)
+    return objects, max(0, int(start_offset)) + last_end, malformed
+
+
+def session_frame_offset(path: Path) -> int:
+    """Byte offset just after the last complete zstd frame in *path*."""
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return 0
+    frames = scan_zstd_frames(data)
+    return frames[-1][1] if frames else 0
 
 
 def parse_json_lines(text: str) -> Tuple[List[Dict[str, Any]], int]:
@@ -1052,22 +1203,18 @@ def _map_event(
 # ---------------------------------------------------------------------------
 
 
-def parse_session_file(
-    path: Path,
+def _parse_events(
+    events: Sequence[Mapping[str, Any]],
     *,
+    path: Path,
+    context: "_Context",
+    header: Optional[Mapping[str, Any]] = None,
+    malformed: int = 0,
     since_seq: int = -1,
     since: Optional[str] = None,
     workspace: Optional[str] = None,
     session_id_fallback: Optional[str] = None,
 ) -> SessionParseResult:
-    """Parse one DSH session log into canonical envelopes newer than *since_seq*.
-
-    Stateful event types (tool calls, model) are processed even for events at or
-    below ``since_seq`` so a resumed tail can still pair results with calls.
-    """
-    events, malformed = read_session_events(path)
-    context = _Context(session_id=session_id_fallback)
-    header: Optional[Mapping[str, Any]] = None
     header_event: Optional[Dict[str, Any]] = None
     parsed: List[ParsedEvent] = []
     last_seq = max(0, int(since_seq))
@@ -1111,7 +1258,7 @@ def parse_session_file(
     session_id = (
         str(header.get("id"))
         if isinstance(header, Mapping) and header.get("id")
-        else (session_id_fallback or "")
+        else (context.session_id or session_id_fallback or "")
     )
     if isinstance(header, Mapping):
         context.session_id = session_id or context.session_id
@@ -1133,7 +1280,65 @@ def parse_session_file(
         events=parsed,
         last_seq=last_seq,
         malformed_lines=malformed,
+        context=context,
     )
+
+
+def parse_session_file(
+    path: Path,
+    *,
+    since_seq: int = -1,
+    since: Optional[str] = None,
+    workspace: Optional[str] = None,
+    session_id_fallback: Optional[str] = None,
+) -> SessionParseResult:
+    """Parse one DSH session log into canonical envelopes newer than *since_seq*.
+
+    Stateful event types (tool calls, model) are processed even for events at or
+    below ``since_seq`` so a resumed tail can still pair results with calls.
+    """
+    events, malformed = read_session_events(path)
+    context = _Context(session_id=session_id_fallback)
+    return _parse_events(
+        events,
+        path=Path(path),
+        context=context,
+        malformed=malformed,
+        since_seq=since_seq,
+        since=since,
+        workspace=workspace,
+        session_id_fallback=session_id_fallback,
+    )
+
+
+def parse_new_events(
+    events: Sequence[Mapping[str, Any]],
+    *,
+    context: "_Context",
+    header_event: Optional[Dict[str, Any]] = None,
+    since_seq: int = -1,
+    since: Optional[str] = None,
+    workspace: Optional[str] = None,
+    session_id_fallback: Optional[str] = None,
+) -> SessionParseResult:
+    """Map newly appended raw events using an existing parser context.
+
+    Used by the incremental zstd-frame tail. The caller owns *context* and
+    passes it back on the next batch; it is mutated in place by `_map_event`.
+    """
+    result = _parse_events(
+        events,
+        path=Path(""),
+        context=context,
+        header=None,
+        since_seq=since_seq,
+        since=since,
+        workspace=workspace,
+        session_id_fallback=session_id_fallback,
+    )
+    if header_event is not None and result.header_event is None:
+        result.header_event = header_event
+    return result
 
 
 def iter_parsed_events(paths: Iterable[Path]) -> Iterable[ParsedEvent]:

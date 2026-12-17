@@ -3,7 +3,8 @@
 State is a small JSON checkpoint file (default ``~/.sugar/dsh-tail-state.json``)::
 
     {"version": 1, "sessions": {"/abs/path/session.v4.jsonl.zstd":
-        {"session_id": "...", "last_seq": 42, "size": 123456, "updated_at": "..."}}}
+        {"session_id": "...", "last_seq": 42, "size": 123456,
+         "mtime_ns": ..., "frame_offset": 123400, "updated_at": "..."}}}
 
 The checkpoint is written atomically after each cycle. Delivery is fail-open and
 at-most-once per (DSH sequence number, canonical event): a board outage never
@@ -31,8 +32,12 @@ from .parse import (
     DshParseError,
     ParsedEvent,
     SessionParseResult,
+    _Context,
     normalize_since,
+    parse_new_events,
     parse_session_file,
+    read_new_session_events,
+    session_frame_offset,
 )
 
 logger = logging.getLogger(__name__)
@@ -166,11 +171,13 @@ def make_emitter(
     return emit
 
 
-def _session_size(session: DiscoveredSession) -> Optional[int]:
+def _session_stat(session: DiscoveredSession) -> Optional[tuple[int, int]]:
+    """Return ``(size, mtime_ns)`` for change detection, or None if unreadable."""
     try:
-        return int(session.path.stat().st_size)
+        stat = session.path.stat()
     except OSError:
         return None
+    return int(stat.st_size), int(stat.st_mtime_ns)
 
 
 def _event_identity(item: ParsedEvent) -> tuple:
@@ -227,6 +234,7 @@ def tail_once(
     emit: Optional[Emit] = None,
     since: Any = None,
     home: Optional[Path] = None,
+    context_cache: Optional[Dict[str, Any]] = None,
 ) -> TailResult:
     """Scan all known sessions once and replay new events.
 
@@ -250,44 +258,191 @@ def tail_once(
     changed = False
 
     for session in discover_sessions(directory):
-        size = _session_size(session)
-        if size is None:
+        stat = _session_stat(session)
+        if stat is None:
             result.errors.append(f"cannot stat {session.path}")
             continue
+        size, mtime_ns = stat
         key = str(session.path.resolve())
         entry = sessions_state.get(key)
         reset = _entry_reset_needed(entry, session, size)
+
+        # Idle fast path: DSH keeps every session log forever (hundreds of
+        # files, hundreds of MB compressed). Re-decompressing unchanged logs
+        # every 2s burned a full CPU core. If the size and mtime are unchanged
+        # since the checkpoint, there is nothing new to parse.
+        if entry is not None and not reset:
+            previous_size = entry.get("size")
+            previous_mtime = entry.get("mtime_ns")
+            same_size = isinstance(previous_size, int) and previous_size == size
+            same_mtime = isinstance(previous_mtime, int) and previous_mtime == mtime_ns
+            # Legacy checkpoints did not store mtime_ns. If the size still
+            # matches, adopt the current mtime and treat it as unchanged: the
+            # previous version processed exactly this size.
+            if same_size and (same_mtime or not isinstance(previous_mtime, int)):
+                if not same_mtime:
+                    sessions_state[key] = {
+                        **entry,
+                        "mtime_ns": mtime_ns,
+                        "updated_at": utc_now_iso(),
+                    }
+                    changed = True
+                result.sessions += 1
+                session_id = entry.get("session_id")
+                if session_id and session_id not in result.session_ids:
+                    result.session_ids.append(session_id)
+                continue
+
         # seq 0 is a real event: a fresh/rewound file starts at -1 so it is
         # emitted; a checkpoint means "everything with seq <= last_seq was sent".
         since_seq = -1 if (entry is None or reset) else int(entry.get("last_seq") or 0)
 
-        try:
-            parsed: SessionParseResult = parse_session_file(
-                session.path,
-                since_seq=since_seq,
-                since=since_text,
-                workspace=session.workspace,
-                session_id_fallback=session.session_id,
-            )
-        except DshParseError as exc:
-            result.errors.append(f"{session.path}: {exc}")
-            logger.debug("dsh tail: skipping %s: %s", session.path, exc)
-            continue
+        incremental_used = False
+        parsed: Optional[SessionParseResult] = None
+        frame_offset: Optional[int] = None
+        cached_context = context_cache.get(key) if context_cache is not None else None
+        previous_size = (entry or {}).get("size")
+        previous_frame_offset = (entry or {}).get("frame_offset")
+        can_incremental = (
+            context_cache is not None
+            and entry is not None
+            and not reset
+            and cached_context is not None
+            and isinstance(previous_size, int)
+            and isinstance(previous_frame_offset, int)
+            and size > previous_size
+            and previous_frame_offset <= size
+        )
 
-        session_id = parsed.session_id or session.session_id
-        # A discovered folder name is only a fallback id; the header inside the
-        # log is authoritative. Compare against the header id, not the path
-        # fallback, or every cycle looks like a replaced log and replays it.
-        previous_session = (entry or {}).get("session_id")
+        # Fast resume after a restart: the checkpoint knows where the last
+        # processed frame ended, but the in-memory parser context does not
+        # survive a process restart. Rather than re-decompressing the whole
+        # history (seconds per large session), parse only frames appended after
+        # the checkpoint with a fresh context. This may lose cross-restart
+        # stateful pairing for an in-flight tool call; a truncation/reset still
+        # falls back to a full parse.
+        resume_offset = (
+            previous_frame_offset
+            if isinstance(previous_frame_offset, int)
+            else previous_size
+        )
         if (
-            entry is not None
-            and isinstance(previous_session, str)
-            and previous_session
-            and session_id
-            and session_id != previous_session
+            not can_incremental
+            and context_cache is not None
+            and entry is not None
+            and not reset
+            and cached_context is None
+            and isinstance(resume_offset, int)
+            and 0 <= resume_offset <= size
         ):
-            reset = True
-            since_seq = -1
+            try:
+                raw_resume, next_offset, _malformed = read_new_session_events(
+                    session.path, start_offset=resume_offset
+                )
+            except DshParseError as exc:
+                result.errors.append(f"{session.path}: {exc}")
+                raw_resume = None
+                next_offset = resume_offset
+            if raw_resume is not None:
+                if raw_resume:
+                    fresh = _Context(
+                        session_id=entry.get("session_id"),
+                        cwd=entry.get("cwd"),
+                    )
+                    try:
+                        parsed = parse_new_events(
+                            raw_resume,
+                            context=fresh,
+                            since_seq=since_seq,
+                            since=since_text,
+                            workspace=session.workspace,
+                            session_id_fallback=session.session_id,
+                        )
+                    except Exception as exc:  # noqa: BLE001 - fall back to full parse
+                        logger.debug(
+                            "dsh tail: resume parse failed for %s: %s",
+                            session.path,
+                            exc,
+                        )
+                        parsed = None
+                    if parsed is not None:
+                        incremental_used = True
+                        frame_offset = int(next_offset)
+                        if context_cache is not None and parsed.context is not None:
+                            context_cache[key] = parsed.context
+                else:
+                    fallback_offset = (
+                        int(previous_frame_offset)
+                        if isinstance(previous_frame_offset, int)
+                        else session_frame_offset(session.path)
+                    )
+                    sessions_state[key] = {
+                        **(entry or {}),
+                        "size": size,
+                        "mtime_ns": mtime_ns,
+                        "frame_offset": fallback_offset,
+                        "updated_at": utc_now_iso(),
+                    }
+                    result.sessions += 1
+                    session_id = (entry or {}).get("session_id")
+                    if session_id and session_id not in result.session_ids:
+                        result.session_ids.append(session_id)
+                    changed = True
+                    continue
+
+        if can_incremental:
+            try:
+                raw_new, next_offset, _malformed = read_new_session_events(
+                    session.path, start_offset=int(previous_frame_offset)
+                )
+            except DshParseError as exc:
+                result.errors.append(f"{session.path}: {exc}")
+                logger.debug(
+                    "dsh tail: incremental read failed for %s: %s", session.path, exc
+                )
+                raw_new = None
+                next_offset = int(previous_frame_offset)
+
+            if raw_new is not None:
+                if not raw_new:
+                    # Only a partial trailing frame is present. Remember the
+                    # new size so an idle file is skipped, but keep the old
+                    # frame offset so the frame is retried once completed.
+                    sessions_state[key] = {
+                        **(entry or {}),
+                        "size": size,
+                        "mtime_ns": mtime_ns,
+                        "updated_at": utc_now_iso(),
+                    }
+                    result.sessions += 1
+                    session_id = (entry or {}).get("session_id")
+                    if session_id and session_id not in result.session_ids:
+                        result.session_ids.append(session_id)
+                    changed = True
+                    continue
+                try:
+                    parsed = parse_new_events(
+                        raw_new,
+                        context=cached_context,
+                        since_seq=since_seq,
+                        since=since_text,
+                        workspace=session.workspace,
+                        session_id_fallback=session.session_id,
+                    )
+                except Exception as exc:  # noqa: BLE001 - fall back to full parse
+                    logger.debug(
+                        "dsh tail: incremental parse failed for %s: %s",
+                        session.path,
+                        exc,
+                    )
+                    parsed = None
+                if parsed is not None:
+                    incremental_used = True
+                    frame_offset = int(next_offset)
+                    if context_cache is not None and parsed.context is not None:
+                        context_cache[key] = parsed.context
+
+        if not incremental_used:
             try:
                 parsed = parse_session_file(
                     session.path,
@@ -300,14 +455,52 @@ def tail_once(
                 result.errors.append(f"{session.path}: {exc}")
                 logger.debug("dsh tail: skipping %s: %s", session.path, exc)
                 continue
-            session_id = parsed.session_id or session.session_id
 
+            session_id = parsed.session_id or session.session_id
+            # A discovered folder name is only a fallback id; the header inside
+            # the log is authoritative. Compare against the header id, not the
+            # path fallback, or every cycle looks like a replaced log and
+            # replays it.
+            previous_session = (entry or {}).get("session_id")
+            if (
+                entry is not None
+                and isinstance(previous_session, str)
+                and previous_session
+                and session_id
+                and session_id != previous_session
+            ):
+                reset = True
+                since_seq = -1
+                try:
+                    parsed = parse_session_file(
+                        session.path,
+                        since_seq=since_seq,
+                        since=since_text,
+                        workspace=session.workspace,
+                        session_id_fallback=session.session_id,
+                    )
+                except DshParseError as exc:
+                    result.errors.append(f"{session.path}: {exc}")
+                    logger.debug("dsh tail: skipping %s: %s", session.path, exc)
+                    continue
+                session_id = parsed.session_id or session.session_id
+
+            frame_offset = session_frame_offset(session.path) or (
+                size if size == 0 else 0
+            )
+            if context_cache is not None and parsed.context is not None:
+                context_cache[key] = parsed.context
+
+        assert parsed is not None
+        session_id = parsed.session_id or session_id
         result.sessions += 1
         if session_id and session_id not in result.session_ids:
             result.session_ids.append(session_id)
 
         header = parsed.header_event
-        emit_header = header is not None and (entry is None or reset)
+        emit_header = (
+            not incremental_used and header is not None and (entry is None or reset)
+        )
         if emit_header and header is not None:
             _emit_one(emitter, header, result)
             result.events += 1
@@ -328,6 +521,9 @@ def tail_once(
             "session_id": session_id,
             "last_seq": next_last,
             "size": size,
+            "mtime_ns": mtime_ns,
+            "frame_offset": int(frame_offset or 0),
+            "cwd": getattr(parsed.context, "cwd", None),
             "updated_at": utc_now_iso(),
         }
         changed = True
@@ -360,6 +556,7 @@ def watch(
         Path(state_path) if state_path is not None else default_state_path(home=home)
     )
     checkpoint = load_state(checkpoint_path)
+    context_cache: Dict[str, Any] = {}
     cycles = 0
     while not stop.is_set():
         cycle = tail_once(
@@ -369,6 +566,7 @@ def watch(
             emit=emit,
             since=since,
             home=home,
+            context_cache=context_cache,
         )
         cycles += 1
         cycle.cycles = 1

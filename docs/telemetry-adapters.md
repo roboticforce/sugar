@@ -314,6 +314,14 @@ at-most-once per `(DSH sequence, canonical event)` — one raw log event can yie
 several canonical events (e.g. a tool result plus an artifact), and a board
 outage loses that cycle rather than retrying forever.
 
+In watch mode, unchanged logs are skipped using size and `mtime_ns`; only newly
+appended zstd frames are decompressed (a per-session `frame_offset` is stored in
+the checkpoint). A process restart resumes from that frame offset with a fresh
+parser context — cross-restart pairing of a tool call started before the restart
+is best-effort — while truncation or replacement of a log still triggers a full
+reparse. This keeps an idle fleet of hundreds of session logs at well under 1%
+CPU; the earlier full-reparse loop could pin a core.
+
 ### `sugar hook`
 
 The command Cursor and Codex hooks invoke:
